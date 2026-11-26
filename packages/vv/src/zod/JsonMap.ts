@@ -1,0 +1,17 @@
+/** Minimal key contract: JsonMap stores and compares keys by their validated string value. */
+export interface JsonMapKey {
+  exposeUnchecked(): string;
+}
+
+export class JsonMap<K extends JsonMapKey, V> implements Iterable<readonly [K, V]> {
+  readonly #entries = new Map<string, { readonly key: K; value: V }>();
+  get size(): number { return this.#entries.size; }
+  set(key: K, value: V): this { const canonical = key.exposeUnchecked(); const old = this.#entries.get(canonical); if (old) old.value = value; else this.#entries.set(canonical, { key, value }); return this; }
+  get(key: K): V | undefined { return this.#entries.get(key.exposeUnchecked())?.value; }
+  has(key: K): boolean { return this.#entries.has(key.exposeUnchecked()); }
+  hasCanonical(key: string): boolean { return this.#entries.has(key); }
+  delete(key: K): boolean { return this.#entries.delete(key.exposeUnchecked()); }
+  *entries(): IterableIterator<readonly [K, V]> { for (const { key, value } of this.#entries.values()) yield [key, value] as const; }
+  [Symbol.iterator](): IterableIterator<readonly [K, V]> { return this.entries(); }
+  toJSON(): object { const output = Object.create(null) as Record<string, V>; for (const [key, value] of this) Object.defineProperty(output, key.exposeUnchecked(), { value, enumerable: true, writable: false, configurable: false }); return output; }
+}

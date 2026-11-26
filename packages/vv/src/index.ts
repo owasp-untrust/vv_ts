@@ -15,6 +15,8 @@ export namespace StandardSchemaV1 {
   export type Result<T> = { readonly value: T; readonly issues?: undefined } | { readonly issues: ReadonlyArray<Issue> };
 }
 
+export * from "./prebuilt/index.js";
+
 const VALUE_BRAND: unique symbol = Symbol("@untrust/vv/value");
 const VALUE_PRIMITIVE: unique symbol = Symbol("@untrust/vv/primitive");
 const TRUSTED_ARCHETYPE: unique symbol = Symbol("@untrust/vv/trusted-archetype");
@@ -60,15 +62,17 @@ export function defineUncheckedCustomArchetype<T>(definition: { readonly kind: s
   return sealArchetype({ kind: definition.kind, description: { kind: "unchecked-custom", ...(definition.details ? { details: definition.details } : {}) }, validate: definition.validate });
 }
 
-export interface Classification { readonly kind: string; readonly metadata?: Readonly<Record<string, unknown>> | undefined }
-export function defineClassification(kind: string, metadata?: Readonly<Record<string, unknown>>): Classification {
-  if (!kind.trim()) throw new SchemaDefinitionError("Classification kind cannot be empty");
-  return Object.freeze({ kind, ...(metadata ? { metadata: Object.freeze({ ...metadata }) } : {}) });
-}
-export const classifications = Object.freeze({
-  public: () => defineClassification("public"), internal: () => defineClassification("internal"),
-  pii: () => defineClassification("pii"), secret: () => defineClassification("secret")
-});
+//export interface Classification { readonly kind: string; readonly metadata?: Readonly<Record<string, unknown>> | undefined }
+//export function defineClassification(kind: string, metadata?: Readonly<Record<string, unknown>>): Classification {
+//  if (!kind.trim()) throw new SchemaDefinitionError("Classification kind cannot be empty");
+//  return Object.freeze({ kind, ...(metadata ? { metadata: Object.freeze({ ...metadata }) } : {}) });
+//}
+/*export const classifications = Object.freeze({
+  public: () => defineClassification("public"), 
+  internal: () => defineClassification("internal"),
+  pii: () => defineClassification("pii"), 
+  secret: () => defineClassification("secret")
+});*/
 
 export interface DisclosurePolicy<T, TPublic> {
   readonly kind: string; readonly [TRUSTED_DISCLOSURE]: true;
@@ -85,8 +89,15 @@ export const disclosures = Object.freeze({
 });
 
 export interface ValidatedValue<T, TName extends string, TPublic> {
-  readonly [VALUE_BRAND]: TName; readonly [VALUE_PRIMITIVE]: T; readonly typeName: TName; readonly classification: Classification;
-  exposeUnchecked(): T; toPublicValue(): TPublic; toPublicString(): string; toString(): string; toJSON(): TPublic;
+  readonly [VALUE_BRAND]: TName; 
+  readonly [VALUE_PRIMITIVE]: T; 
+  readonly typeName: TName;
+
+  exposeUnchecked(): T; 
+  toPublicValue(): TPublic; 
+  toPublicString(): string; 
+  toString(): string; 
+  toJSON(): TPublic;
 }
 export interface CrossValidationCandidate<TValue, TPrimitive> {
   crossValidate(check: (locallyValidated: TPrimitive) => ValidationIssue | null): ValidationResult<TValue>;
@@ -100,8 +111,12 @@ export interface ValueType<TValue, TPrimitive = unknown> extends StandardSchemaV
   is(input: unknown): input is TValue;
 }
 export type InferValue<S> = S extends ValueType<infer V, any> ? V : never;
-type AnyArchetype = Archetype<any>; type AnyDisclosure = DisclosurePolicy<any, any>;
-export interface TypeDefinition<A extends AnyArchetype, D extends AnyDisclosure> { readonly archetype: A; readonly classification: Classification; readonly disclosure: D }
+type AnyArchetype = Archetype<any>; 
+type AnyDisclosure = DisclosurePolicy<any, any>;
+export interface TypeDefinition<A extends AnyArchetype, D extends AnyDisclosure> { 
+  readonly archetype: A; 
+  readonly disclosure: D 
+}
 type ArchetypeOutput<A> = A extends Archetype<infer T> ? T : never;
 type DisclosureOutput<D> = D extends DisclosurePolicy<any, infer P> ? P : never;
 type DefinedValue<N extends string, D> = D extends TypeDefinition<infer A, infer P> ? ValidatedValue<ArchetypeOutput<A>, N, DisclosureOutput<P>> : never;
@@ -115,13 +130,14 @@ function checkedResult<T>(result: ValidationResult<T>): ValidationResult<T> {
 function createValueType<N extends string, A extends AnyArchetype, D extends AnyDisclosure>(name: N, definition: TypeDefinition<A, D>): ValueType<DefinedValue<N, TypeDefinition<A, D>>, ArchetypeOutput<A>> {
   if (!definition.archetype?.[TRUSTED_ARCHETYPE]) throw new SchemaDefinitionError(`${name} requires a trusted archetype`);
   if (!definition.disclosure?.[TRUSTED_DISCLOSURE]) throw new SchemaDefinitionError(`${name} requires a trusted disclosure`);
-  if (!definition.classification?.kind) throw new SchemaDefinitionError(`${name} requires a classification`);
+  //if (!definition.classification?.kind) throw new SchemaDefinitionError(`${name} requires a classification`);
   type Output = DefinedValue<N, TypeDefinition<A, D>>;
   const finish = (primitive: ArchetypeOutput<A>): Output => {
     const value = Object.create(null) as Record<PropertyKey, unknown>;
     Object.defineProperties(value, {
       [VALUE_BRAND]: { value: name }, [VALUE_PRIMITIVE]: { value: primitive }, typeName: { value: name, enumerable: true },
-      classification: { value: definition.classification, enumerable: true }, exposeUnchecked: { value: () => primitive },
+      //classification: { value: definition.classification, enumerable: true }, 
+      exposeUnchecked: { value: () => primitive },
       toPublicValue: { value: () => definition.disclosure.toPublicValue(primitive) }, toPublicString: { value: () => definition.disclosure.toPublicString(primitive) },
       toString: { value: () => definition.disclosure.toPublicString(primitive) }, toJSON: { value: () => definition.disclosure.toPublicValue(primitive) }
     });
@@ -281,6 +297,35 @@ export function boundedValue<T>(options: BoundedValueTraits<T>): Archetype<T> {
 }
 
 type SchemaOutput<S> = S extends StandardSchemaV1<any, infer O> ? O : never;
+export interface ArrayBounds { readonly minimum: number; readonly maximum: number }
+export interface ArraySchema<S extends StandardSchemaV1> extends StandardSchemaV1<unknown, readonly SchemaOutput<S>[]> {}
+
+/** Validates cardinality and every item, returning a frozen array of validated values. */
+export function array<const S extends StandardSchemaV1>(itemSchema: S, bounds: ArrayBounds): ArraySchema<S> {
+  if (!isVvSchema(itemSchema)) throw new SchemaDefinitionError("Array items require a VV schema");
+  if (!bounds || !Number.isSafeInteger(bounds.minimum) || !Number.isSafeInteger(bounds.maximum) || bounds.minimum < 0 || bounds.minimum > bounds.maximum)
+    throw new SchemaDefinitionError("Array bounds require non-negative integers with minimum <= maximum");
+  const minimum = bounds.minimum;
+  const maximum = bounds.maximum;
+  const schema = Object.freeze({ "~standard": Object.freeze({ version: 1 as const, vendor: "@untrust/vv", async validate(input: unknown) {
+    if (!Array.isArray(input)) return { issues: [{ message: "The value must be an array." }] };
+    const length = input.length;
+    if (length < minimum || length > maximum) return { issues: [{ message: "The array length is outside the allowed range." }] };
+    const snapshot: unknown[] = [];
+    for (let index = 0; index < length; index++) snapshot.push(input[index]);
+    const output: SchemaOutput<S>[] = [];
+    const issues: StandardSchemaV1.Issue[] = [];
+    for (let index = 0; index < snapshot.length; index++) {
+      const result = await itemSchema["~standard"].validate(snapshot[index]);
+      if (result.issues) for (const child of result.issues) issues.push({ message: child.message, path: [index, ...(child.path ?? [])] });
+      else output.push(result.value as SchemaOutput<S>);
+    }
+    return issues.length ? { issues } : { value: Object.freeze(output) };
+  } }) });
+  VV_SCHEMAS.add(schema);
+  return schema;
+}
+
 export interface ObjectSchema<S extends Record<string, StandardSchemaV1>> extends StandardSchemaV1<unknown, { readonly [K in keyof S]: SchemaOutput<S[K]> }> {}
 export function object<const S extends Record<string, StandardSchemaV1>>(shape: S, options: { unknownProperties: "reject" | "strip" } = { unknownProperties: "reject" }): ObjectSchema<S> {
   const entries = Object.entries(shape);

@@ -1,1 +1,1 @@
-{"name":"@untrust/vv","version":"0.1.0","type":"module","main":"dist/index.js","types":"dist/index.d.ts","exports":{".":{"types":"./dist/index.d.ts","default":"./dist/index.js"}},"files":["dist"],"scripts":{"build":"tsc -b"}}
+{"name":"@untrust/vv","version":"0.1.16","type":"module","main":"dist/index.js","types":"dist/index.d.ts","exports":{".":{"types":"./dist/index.d.ts","default":"./dist/index.js"},"./zod":{"types":"./dist/zod/index.d.ts","default":"./dist/zod/index.js"}},"files":["dist"],"scripts":{"build":"tsc -b"},"dependencies":{"zod":"^4.0.0"}}
