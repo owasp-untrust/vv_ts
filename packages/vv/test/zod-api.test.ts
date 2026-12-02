@@ -4,14 +4,19 @@ import { ALLOWDUPS, CodingIdentifier, deepEqualVV, isVvZodSchema, JsonMap, UNIQU
 
 describe("Zod VV API", () => {
   it("marks VV-created Zod schemas across composition and rejects raw Zod schemas", () => {
-    const composed = vv.object({ name: CodingIdentifier })
-      .strict()
-      .refine(value => value.name.exposeUnchecked().length > 0);
+    const composed = vv.object({ name: CodingIdentifier }).optional();
     expect(isVvZodSchema(composed)).toBe(true);
     expect(isVvZodSchema(vv.array(CodingIdentifier, { min: 0, max: 5 }, ALLOWDUPS))).toBe(true);
     expect(isVvZodSchema(vv.union([vv.enum(["small", "large"]), CodingIdentifier]))).toBe(true);
     expect(isVvZodSchema(vv.lazy(() => vv.boolean()))).toBe(true);
     expect(isVvZodSchema(z.object({ name: z.string() }))).toBe(false);
+  });
+
+  it("exposes relaxation and parsing operations without Zod constraint methods", () => {
+    const schema = vv.object({ name: CodingIdentifier });
+    expect(schema.optional().safeParse(undefined).success).toBe(true);
+    expect("refine" in schema).toBe(false);
+    expect("strict" in schema).toBe(false);
   });
 
   it("constructs only validated objects and defaults JSON disclosure to redacted", () => {

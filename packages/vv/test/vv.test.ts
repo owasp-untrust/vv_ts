@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  InternalValidationError, SchemaDefinitionError, ValidationError, classifications,
+  InternalValidationError, SchemaDefinitionError, DeprecatedValidationError, classifications,
   boundedValue, defineUncheckedCustomArchetype, defineUncheckedCustomDisclosure,
   defineTypes, disclosures, issue, multiline, noAdditionalValidation, object,
   parseFailure, parsed, regexString, singleLine, array, isVvSchema
@@ -78,7 +78,7 @@ describe("named validated values", () => {
     expect(username.toPublicString()).toBe("alice-1");
     expect(Object.isFrozen(username)).toBe(true);
     expect(types.Username.is(username)).toBe(true);
-    expect(() => types.Username("1!")).toThrow(ValidationError);
+    expect(() => types.Username("1!")).toThrow(DeprecatedValidationError);
     expect(types.Username.safeParse("admin")).toMatchObject({ success: false, issues: [{ code: "username.reserved" }] });
   });
 
@@ -154,7 +154,7 @@ describe("named validated values", () => {
       } 
     });
     expect(custom.EvenPort(42).toPublicString()).toBe("0x2a");
-    expect(() => custom.EvenPort(41)).toThrow(ValidationError);
+    expect(() => custom.EvenPort(41)).toThrow(DeprecatedValidationError);
   });
 
   it("rejects invalid definitions and normalizes unexpected extension exceptions", () => {

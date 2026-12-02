@@ -8,7 +8,6 @@ export * from "./CodingIdentifier.js";
 export * from "./JsonExposed.js";
 export * from "./JsonMap.js";
 export * from "./deepEqualVV.js";
-export * from "./ZodAdapter.js";
-export * from "./vvArray.js";
+export { ALLOWDUPS, UNIQUE } from "./vvArray.js";
 export * from "./vv.js";
 export * from "./ClassDiagramSchemas.js";

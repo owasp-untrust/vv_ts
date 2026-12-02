@@ -1,4 +1,8 @@
 node_modules/
+.npm-cache/
+.artifacts/
 packages/*/dist/
 *.tsbuildinfo
 coverage/
+*.flow.json
+*.log

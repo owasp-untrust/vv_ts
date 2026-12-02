@@ -89,7 +89,10 @@ The library prevents ordinary checked TypeScript from constructing or interchang
 
 The additive Zod API is available from `@untrust/vv/zod`. It uses concrete,
 immutable validated objects and makes disclosure a property of the value (and,
-for JSON only, an explicit schema decision).
+for JSON only, an explicit schema decision). Zod is its runtime validation
+engine; public schemas are VV-owned `VvSchema<Output, Input>` values. Use
+`Infer<typeof schema>` and `Input<typeof schema>` for their TypeScript output
+and input types.
 
 ```ts
 import { CodingIdentifier, UNIQUE, vv } from "@untrust/vv/zod";
@@ -107,6 +110,13 @@ const value = vv_Example.parse({
   tags: ["CustomerName"]
 });
 ```
+
+VV schemas expose parsing and the relaxation operations `optional()`,
+`nullable()`, and `default()`. They do not expose Zod's constraint-adding
+methods (`refine()`, `check()`, and similar), object configuration methods, or
+raw Zod schema composition. Configure constraints in VV constructors such as
+`object`, `array`, and `recordMap`; compose schemas created by `vv` or pass VV
+value factories.
 
 `JSON.stringify(value)` produces `{"internalName":"****","publishedName":"CustomerName","tags":["****"]}`.
 

@@ -26,6 +26,7 @@ try {
   await rename(join(staging, "package"), sharedPackage);
   const dependentPackages = [
     resolve(vvRoot, "../mandate/node_modules/@untrust/vv"),
+    resolve(vvRoot, "../codaigram/node_modules/@untrust/vv"),
     resolve(vvRoot, "../codaigram/codAIgram-bridge/node_modules/@untrust/vv"),
     resolve(vvRoot, "../codaigram/bridge-protocol/node_modules/@untrust/vv")
   ];
@@ -43,4 +44,4 @@ try {
 } finally {
   await rm(staging, { recursive: true, force: true });
 }
-console.log(`Installed @untrust/vv ${selected.version.join(".")} once for Mandate, bridge-protocol, and bridge.`);
+console.log(`Installed @untrust/vv ${selected.version.join(".")} once for Mandate, codAIgram, bridge-protocol, and bridge.`);

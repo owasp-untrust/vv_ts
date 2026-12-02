@@ -1,11 +1,28 @@
 import { z } from "zod";
-import { ALLOWDUPS, CodingIdentifier, UNIQUE, vv, vv_CodingIdentifier, vv_ClassMember } from "@untrust/vv/zod";
+import { ALLOWDUPS, CodingIdentifier, UNIQUE, vv, vv_CodingIdentifier, vv_ClassMember, type Infer } from "@untrust/vv/zod";
 
-type Identifier = z.output<typeof vv_CodingIdentifier>;
+type Identifier = Infer<typeof vv_CodingIdentifier>;
 const identifier: Identifier = vv_CodingIdentifier.parse("Name");
 const isIdentifier: CodingIdentifier = identifier;
 const Members = vv.array(vv_ClassMember, { min: 0, max: 100 }, UNIQUE, member => member.name);
 void Members; void isIdentifier;
+const relaxed = vv.object({ identifier: vv_CodingIdentifier }).optional();
+const relaxedValue: Infer<typeof relaxed> | undefined = relaxed.parse(undefined);
+void relaxedValue;
+// @ts-expect-error VV schemas do not expose Zod's constraint-adding API
+vv.object({ identifier: vv_CodingIdentifier }).refine(value => value.identifier);
+// @ts-expect-error VV schemas hide Zod object configuration methods
+vv.object({ identifier: vv_CodingIdentifier }).strict();
+// @ts-expect-error raw Zod schemas cannot be composed into VV schemas
+vv.object({ identifier: z.string() });
+// @ts-expect-error raw Zod schemas cannot be converted into VV schemas
+vv.val(z.string());
+// @ts-expect-error raw Zod schemas cannot be converted into VV number schemas
+vv.number(z.number());
+// @ts-expect-error raw Zod schemas cannot be used as array items
+vv.array(z.string(), { min: 0, max: 5 }, UNIQUE);
+// @ts-expect-error raw Zod schemas cannot be used as map values
+vv.recordMap(CodingIdentifier, z.string(), { min: 0, max: 5 });
 // @ts-expect-error ALLOWDUPS cannot receive an extractor
 vv.array(vv_CodingIdentifier, { min: 0, max: 1 }, ALLOWDUPS, value => value);
 // @ts-expect-error the extractor is contextually typed as ClassMember

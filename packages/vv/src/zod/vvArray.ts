@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { deepEqualVV } from "./deepEqualVV.js";
-import { type ValidatedValueFactory, type ValidatedValueFactoryOutput, vv } from "./vv.js";
+import { type ValidatedValueFactory, type ValidatedValueFactoryOutput } from "./vv.js";
+import { ZodAdapter } from "./ZodAdapter.js";
 
 export type ArrayBounds = Readonly<{ min: number; max: number }>;
 
@@ -61,7 +62,7 @@ export function vvArray<T>(
 
   const schema: z.ZodType<T> =
     isValidatedValueFactory<T>(schemaOrVvf)
-      ? vv.val(schemaOrVvf)
+      ? z.string().transform((value, ctx) => ZodAdapter.valueOrIssue(schemaOrVvf.tryParse(value), ctx)) as z.ZodType<T>
       : schemaOrVvf;
 
   return z.array(schema)

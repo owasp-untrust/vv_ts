@@ -29,13 +29,16 @@ export function isVvSchema(schema: unknown): schema is StandardSchemaV1 {
 }
 
 export interface ValidationIssue { readonly code: string; readonly message: string; readonly path?: readonly PropertyKey[] | undefined }
-export class ValidationError extends Error {
-  readonly name = "ValidationError";
+export class DeprecatedValidationError extends Error {
+  readonly name = "DeprecatedValidationError";
   constructor(public readonly issues: readonly ValidationIssue[]) { super(issues[0]?.message ?? "Value validation failed"); }
 }
 export class SchemaDefinitionError extends Error { readonly name = "SchemaDefinitionError"; }
 export class InternalValidationError extends Error { readonly name = "InternalValidationError"; }
-export type ValidationResult<T> = { readonly success: true; readonly value: T } | { readonly success: false; readonly issues: readonly ValidationIssue[] };
+export type DeprecatedValidationResult<T> = { 
+  readonly success: true; readonly value: T } 
+  | { readonly success: false; readonly issues: readonly ValidationIssue[] 
+};
 
 export function issue(code: string, message: string): ValidationIssue {
   if (!/^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)+$/i.test(code)) throw new SchemaDefinitionError("Issue codes must be stable dotted identifiers");
@@ -51,14 +54,14 @@ export type ValueDescription =
 export interface ArchetypeContext { readonly typeName: string }
 export interface Archetype<T> {
   readonly kind: string; readonly description: Readonly<ValueDescription>; readonly [TRUSTED_ARCHETYPE]: true;
-  validate(input: unknown, context: ArchetypeContext): ValidationResult<T>;
+  validate(input: unknown, context: ArchetypeContext): DeprecatedValidationResult<T>;
 }
-function sealArchetype<T>(definition: { readonly kind: string; readonly description: ValueDescription; validate(input: unknown, context: ArchetypeContext): ValidationResult<T> }): Archetype<T> {
+function sealArchetype<T>(definition: { readonly kind: string; readonly description: ValueDescription; validate(input: unknown, context: ArchetypeContext): DeprecatedValidationResult<T> }): Archetype<T> {
   if (!definition.kind.trim()) throw new SchemaDefinitionError("Archetype kind cannot be empty");
   if (typeof definition.validate !== "function") throw new SchemaDefinitionError("An archetype requires validate()");
   return Object.freeze({ ...definition, description: Object.freeze({ ...definition.description }), [TRUSTED_ARCHETYPE]: true as const });
 }
-export function defineUncheckedCustomArchetype<T>(definition: { readonly kind: string; readonly details?: Readonly<Record<string, unknown>>; validate(input: unknown, context: ArchetypeContext): ValidationResult<T> }): Archetype<T> {
+export function defineUncheckedCustomArchetype<T>(definition: { readonly kind: string; readonly details?: Readonly<Record<string, unknown>>; validate(input: unknown, context: ArchetypeContext): DeprecatedValidationResult<T> }): Archetype<T> {
   return sealArchetype({ kind: definition.kind, description: { kind: "unchecked-custom", ...(definition.details ? { details: definition.details } : {}) }, validate: definition.validate });
 }
 
@@ -74,21 +77,21 @@ export function defineUncheckedCustomArchetype<T>(definition: { readonly kind: s
   secret: () => defineClassification("secret")
 });*/
 
-export interface DisclosurePolicy<T, TPublic> {
+export interface DeprecatedDisclosurePolicy<T, TPublic> {
   readonly kind: string; readonly [TRUSTED_DISCLOSURE]: true;
   toPublicValue(value: T): TPublic; toPublicString(value: T): string;
 }
-export function defineUncheckedCustomDisclosure<T, TPublic>(definition: { readonly kind: string; toPublicValue(value: T): TPublic; toPublicString(value: T): string }): DisclosurePolicy<T, TPublic> {
+export function defineUncheckedCustomDisclosure<T, TPublic>(definition: { readonly kind: string; toPublicValue(value: T): TPublic; toPublicString(value: T): string }): DeprecatedDisclosurePolicy<T, TPublic> {
   if (!definition.kind.trim()) throw new SchemaDefinitionError("Disclosure kind cannot be empty");
   return Object.freeze({ ...definition, [TRUSTED_DISCLOSURE]: true as const });
 }
 export const disclosures = Object.freeze({
-  public: <T>(): DisclosurePolicy<T, T> => defineUncheckedCustomDisclosure({ kind: "public", toPublicValue: value => value, toPublicString: value => String(value) }),
-  redacted: <T>(text = "[REDACTED]"): DisclosurePolicy<T, string> => defineUncheckedCustomDisclosure({ kind: "redacted", toPublicValue: () => text, toPublicString: () => text }),
-  masked: <T, TPublic>(maskValue: (value: T) => TPublic, maskString: (value: T) => string): DisclosurePolicy<T, TPublic> => defineUncheckedCustomDisclosure({ kind: "masked", toPublicValue: maskValue, toPublicString: maskString })
+  public: <T>(): DeprecatedDisclosurePolicy<T, T> => defineUncheckedCustomDisclosure({ kind: "public", toPublicValue: value => value, toPublicString: value => String(value) }),
+  redacted: <T>(text = "[REDACTED]"): DeprecatedDisclosurePolicy<T, string> => defineUncheckedCustomDisclosure({ kind: "redacted", toPublicValue: () => text, toPublicString: () => text }),
+  masked: <T, TPublic>(maskValue: (value: T) => TPublic, maskString: (value: T) => string): DeprecatedDisclosurePolicy<T, TPublic> => defineUncheckedCustomDisclosure({ kind: "masked", toPublicValue: maskValue, toPublicString: maskString })
 });
 
-export interface ValidatedValue<T, TName extends string, TPublic> {
+export interface DeprecatedValidatedValue<T, TName extends string, TPublic> {
   readonly [VALUE_BRAND]: TName; 
   readonly [VALUE_PRIMITIVE]: T; 
   readonly typeName: TName;
@@ -100,29 +103,29 @@ export interface ValidatedValue<T, TName extends string, TPublic> {
   toJSON(): TPublic;
 }
 export interface CrossValidationCandidate<TValue, TPrimitive> {
-  crossValidate(check: (locallyValidated: TPrimitive) => ValidationIssue | null): ValidationResult<TValue>;
-  crossValidateAsync(check: (locallyValidated: TPrimitive) => Promise<ValidationIssue | null>): Promise<ValidationResult<TValue>>;
+  crossValidate(check: (locallyValidated: TPrimitive) => ValidationIssue | null): DeprecatedValidationResult<TValue>;
+  crossValidateAsync(check: (locallyValidated: TPrimitive) => Promise<ValidationIssue | null>): Promise<DeprecatedValidationResult<TValue>>;
 }
 export interface ValueType<TValue, TPrimitive = unknown> extends StandardSchemaV1<unknown, TValue> {
   (input: unknown): TValue;
   readonly typeName: string; readonly description: Readonly<ValueDescription>;
-  parse(input: unknown): TValue; safeParse(input: unknown): ValidationResult<TValue>;
-  prepare(input: unknown): ValidationResult<CrossValidationCandidate<TValue, TPrimitive>>;
+  parse(input: unknown): TValue; safeParse(input: unknown): DeprecatedValidationResult<TValue>;
+  prepare(input: unknown): DeprecatedValidationResult<CrossValidationCandidate<TValue, TPrimitive>>;
   is(input: unknown): input is TValue;
 }
 export type InferValue<S> = S extends ValueType<infer V, any> ? V : never;
 type AnyArchetype = Archetype<any>; 
-type AnyDisclosure = DisclosurePolicy<any, any>;
+type AnyDisclosure = DeprecatedDisclosurePolicy<any, any>;
 export interface TypeDefinition<A extends AnyArchetype, D extends AnyDisclosure> { 
   readonly archetype: A; 
   readonly disclosure: D 
 }
 type ArchetypeOutput<A> = A extends Archetype<infer T> ? T : never;
-type DisclosureOutput<D> = D extends DisclosurePolicy<any, infer P> ? P : never;
-type DefinedValue<N extends string, D> = D extends TypeDefinition<infer A, infer P> ? ValidatedValue<ArchetypeOutput<A>, N, DisclosureOutput<P>> : never;
+type DisclosureOutput<D> = D extends DeprecatedDisclosurePolicy<any, infer P> ? P : never;
+type DefinedValue<N extends string, D> = D extends TypeDefinition<infer A, infer P> ? DeprecatedValidatedValue<ArchetypeOutput<A>, N, DisclosureOutput<P>> : never;
 export type DefinedTypes<D extends Record<string, TypeDefinition<AnyArchetype, AnyDisclosure>>> = { readonly [N in keyof D & string]: ValueType<DefinedValue<N, D[N]>, ArchetypeOutput<D[N]["archetype"]>> };
 
-function checkedResult<T>(result: ValidationResult<T>): ValidationResult<T> {
+function checkedResult<T>(result: DeprecatedValidationResult<T>): DeprecatedValidationResult<T> {
   if (!result || typeof result !== "object" || typeof result.success !== "boolean") throw new InternalValidationError("Archetype returned an invalid result");
   if (!result.success && (!Array.isArray(result.issues) || result.issues.length === 0)) throw new InternalValidationError("Failed validation requires at least one issue");
   return result;
@@ -143,32 +146,32 @@ function createValueType<N extends string, A extends AnyArchetype, D extends Any
     });
     return Object.freeze(value) as unknown as Output;
   };
-  const prepare = (input: unknown): ValidationResult<CrossValidationCandidate<Output, ArchetypeOutput<A>>> => {
-    let result: ValidationResult<ArchetypeOutput<A>>;
+  const prepare = (input: unknown): DeprecatedValidationResult<CrossValidationCandidate<Output, ArchetypeOutput<A>>> => {
+    let result: DeprecatedValidationResult<ArchetypeOutput<A>>;
     try { result = checkedResult(definition.archetype.validate(input, { typeName: name })); }
     catch (error) {
-      if (error instanceof ValidationError) return { success: false, issues: error.issues };
+      if (error instanceof DeprecatedValidationError) return { success: false, issues: error.issues };
       throw new InternalValidationError(`Archetype ${definition.archetype.kind} threw unexpectedly`, { cause: error });
     }
     if (!result.success) return result;
     const primitive = result.value;
     const candidate: CrossValidationCandidate<Output, ArchetypeOutput<A>> = Object.freeze({
-      crossValidate(check: (value: ArchetypeOutput<A>) => ValidationIssue | null): ValidationResult<Output> {
+      crossValidate(check: (value: ArchetypeOutput<A>) => ValidationIssue | null): DeprecatedValidationResult<Output> {
         const problem = check(primitive);
         return problem ? { success: false, issues: [problem] } : { success: true, value: finish(primitive) };
       },
-      async crossValidateAsync(check: (value: ArchetypeOutput<A>) => Promise<ValidationIssue | null>): Promise<ValidationResult<Output>> {
+      async crossValidateAsync(check: (value: ArchetypeOutput<A>) => Promise<ValidationIssue | null>): Promise<DeprecatedValidationResult<Output>> {
         const problem = await check(primitive);
         return problem ? { success: false, issues: [problem] } : { success: true, value: finish(primitive) };
       }
     });
     return { success: true, value: candidate };
   };
-  const safeParse = (input: unknown): ValidationResult<Output> => {
+  const safeParse = (input: unknown): DeprecatedValidationResult<Output> => {
     const candidate = prepare(input);
     return candidate.success ? candidate.value.crossValidate(() => null) : candidate;
   };
-  const parse = (input: unknown): Output => { const result = safeParse(input); if (!result.success) throw new ValidationError(result.issues); return result.value; };
+  const parse = (input: unknown): Output => { const result = safeParse(input); if (!result.success) throw new DeprecatedValidationError(result.issues); return result.value; };
   const callable = ((input: unknown) => parse(input)) as ValueType<Output, ArchetypeOutput<A>>;
   Object.defineProperties(callable, {
     typeName: { value: name, enumerable: true }, description: { value: definition.archetype.description, enumerable: true }, parse: { value: parse }, safeParse: { value: safeParse }, prepare: { value: prepare },
@@ -198,12 +201,15 @@ export type ParseResult<T> =
   | { readonly success: false; readonly issue: ValidationIssue };
 export const parsed = <T>(value: T): ParseResult<T> => ({ success: true, value });
 export const parseFailure = (problem: ValidationIssue): ParseResult<never> => ({ success: false, issue: problem });
-export interface ValidationTraits<T> {
+
+export interface ValidationTraits<T, RawT = T> {
+  readonly structureValidator?: (raw: RawT) => ParseResult<T>;
   readonly normalize: (value: T) => T;
+  readonly bounds: StringBounds;
   readonly validateAdditional: (value: T) => ValidationIssue | null;
 }
-export interface LineTextTraits extends ValidationTraits<string> {
-  readonly bounds: StringBounds;
+
+export interface LineTextTraits extends ValidationTraits<string, string> {
   readonly allowTab: boolean;
   readonly allowOtherSymbols: boolean;
   readonly requirePathSafeText: boolean;
@@ -296,12 +302,12 @@ export function boundedValue<T>(options: BoundedValueTraits<T>): Archetype<T> {
   }});
 }
 
-type SchemaOutput<S> = S extends StandardSchemaV1<any, infer O> ? O : never;
-export interface ArrayBounds { readonly minimum: number; readonly maximum: number }
-export interface ArraySchema<S extends StandardSchemaV1> extends StandardSchemaV1<unknown, readonly SchemaOutput<S>[]> {}
+type DeprecatedSchemaOutput<S> = S extends StandardSchemaV1<any, infer O> ? O : never;
+export interface DeprecatedArrayBounds { readonly minimum: number; readonly maximum: number }
+export interface DeprecatedArraySchema<S extends StandardSchemaV1> extends StandardSchemaV1<unknown, readonly DeprecatedSchemaOutput<S>[]> {}
 
 /** Validates cardinality and every item, returning a frozen array of validated values. */
-export function array<const S extends StandardSchemaV1>(itemSchema: S, bounds: ArrayBounds): ArraySchema<S> {
+export function array<const S extends StandardSchemaV1>(itemSchema: S, bounds: DeprecatedArrayBounds): DeprecatedArraySchema<S> {
   if (!isVvSchema(itemSchema)) throw new SchemaDefinitionError("Array items require a VV schema");
   if (!bounds || !Number.isSafeInteger(bounds.minimum) || !Number.isSafeInteger(bounds.maximum) || bounds.minimum < 0 || bounds.minimum > bounds.maximum)
     throw new SchemaDefinitionError("Array bounds require non-negative integers with minimum <= maximum");
@@ -313,12 +319,12 @@ export function array<const S extends StandardSchemaV1>(itemSchema: S, bounds: A
     if (length < minimum || length > maximum) return { issues: [{ message: "The array length is outside the allowed range." }] };
     const snapshot: unknown[] = [];
     for (let index = 0; index < length; index++) snapshot.push(input[index]);
-    const output: SchemaOutput<S>[] = [];
+    const output: DeprecatedSchemaOutput<S>[] = [];
     const issues: StandardSchemaV1.Issue[] = [];
     for (let index = 0; index < snapshot.length; index++) {
       const result = await itemSchema["~standard"].validate(snapshot[index]);
       if (result.issues) for (const child of result.issues) issues.push({ message: child.message, path: [index, ...(child.path ?? [])] });
-      else output.push(result.value as SchemaOutput<S>);
+      else output.push(result.value as DeprecatedSchemaOutput<S>);
     }
     return issues.length ? { issues } : { value: Object.freeze(output) };
   } }) });
@@ -326,7 +332,7 @@ export function array<const S extends StandardSchemaV1>(itemSchema: S, bounds: A
   return schema;
 }
 
-export interface ObjectSchema<S extends Record<string, StandardSchemaV1>> extends StandardSchemaV1<unknown, { readonly [K in keyof S]: SchemaOutput<S[K]> }> {}
+export interface ObjectSchema<S extends Record<string, StandardSchemaV1>> extends StandardSchemaV1<unknown, { readonly [K in keyof S]: DeprecatedSchemaOutput<S[K]> }> {}
 export function object<const S extends Record<string, StandardSchemaV1>>(shape: S, options: { unknownProperties: "reject" | "strip" } = { unknownProperties: "reject" }): ObjectSchema<S> {
   const entries = Object.entries(shape);
   const schema = Object.freeze({ "~standard": Object.freeze({ version: 1 as const, vendor: "@untrust/vv", async validate(input: unknown) {
@@ -334,7 +340,7 @@ export function object<const S extends Record<string, StandardSchemaV1>>(shape: 
     const source = input as Record<string, unknown>; const output: Record<string, unknown> = Object.create(null); const issues: Array<{ message: string; path?: readonly PropertyKey[] }> = [];
     if (options.unknownProperties === "reject") for (const key of Object.keys(source)) if (!Object.hasOwn(shape, key)) issues.push({ message: "Unknown properties are not allowed.", path: [key] });
     for (const [key, schema] of entries) { const result = await schema["~standard"].validate(source[key]); if (result.issues) for (const child of result.issues) issues.push({ message: child.message, path: [key, ...(child.path ?? [])].map(part => typeof part === "object" ? part.key : part) }); else output[key] = result.value; }
-    return issues.length ? { issues } : { value: Object.freeze(output) as { readonly [K in keyof S]: SchemaOutput<S[K]> } };
+    return issues.length ? { issues } : { value: Object.freeze(output) as { readonly [K in keyof S]: DeprecatedSchemaOutput<S[K]> } };
   } }) });
   VV_SCHEMAS.add(schema);
   return schema;
