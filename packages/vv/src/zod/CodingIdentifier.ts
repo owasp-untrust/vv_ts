@@ -6,6 +6,7 @@ const IDENTIFIER = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 
 /** A normalized programming-language-style identifier. */
 export class CodingIdentifier extends ValidatedValue<string, PublicDisclosure> {
+  // Code identifiers describe structure; they are not inherently personal or secret data.
   private constructor(value: string) { super(value, 1, 100, PUBLIC); }
 
   static tryParse(input: string): Result<CodingIdentifier, string> {

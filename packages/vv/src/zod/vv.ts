@@ -1,11 +1,12 @@
 import { z } from "zod";
 import type { Exposable } from "./Exposable.js";
+import { CandidateValue, type CandidateValidationResult } from "./CandidateValue.js";
 import { JsonExposed } from "./JsonExposed.js";
 import type { JsonMap, JsonMapKey } from "./JsonMap.js";
 import { ZodAdapter, type RecordMapBounds } from "./ZodAdapter.js";
 import { vvArray, type ArrayBounds, type DuplicatePolicy } from "./vvArray.js";
 import type { ValidationResult } from "./ValidationResult.js";
-import type { StandardSchemaV1 } from "../index.js";
+import type { StandardSchemaV1 } from "./StandardSchemaV1.js";
 
 export interface ValidatedValueFactory<T> { tryParse(input: string): ValidationResult<T, string>; }
 export interface ValidatedNumberFactory<T> { tryParse(input: number): ValidationResult<T, number>; }
@@ -14,10 +15,8 @@ export type ValidatedValueFactoryOutput<F> = F extends abstract new (raw: string
   : F extends ValidatedValueFactory<infer T> ? T : never;
 
 /** The deliberately small public surface of every VV schema. */
-declare const VV_SCHEMA_BRAND: unique symbol;
-export type VvSafeParseResult<Output> =
-  | { readonly success: true; readonly data: Output }
-  | { readonly success: false; readonly error: { readonly issues: readonly StandardSchemaV1.Issue[] } };
+const VV_SCHEMA_BRAND: unique symbol = Symbol("@untrust/vv/zod-schema");
+export type VvSafeParseResult<Output> = CandidateValidationResult<Output>;
 export interface VvSchema<Output, Input = unknown> {
   readonly [VV_SCHEMA_BRAND]: true;
   parse(input: unknown): Output;
@@ -40,6 +39,8 @@ type VvNumberFactory<T = unknown> = ValidatedNumberFactory<T> & {
   readonly parse?: never;
   readonly safeParse?: never;
 };
+type CandidateFactory = { tryParse(input: string): ValidationResult<CandidateValue<any, any>, string> };
+type CandidateFactoryOutput<F extends CandidateFactory> = F extends { tryParse(input: string): ValidationResult<infer Candidate, string> } ? Candidate : never;
 type VvEntry = VvSchema<unknown, any> | VvFactory;
 type OutputOf<S> = S extends VvFactory ? ValidatedValueFactoryOutput<S> : Infer<S>;
 type InputOf<S> = S extends VvFactory ? string : Input<S>;
@@ -87,15 +88,33 @@ function isValidatedValueFactory<T>(value: unknown): value is ValidatedValueFact
 }
 
 function val<F extends VvFactory>(factory: F): VvSchema<ValidatedValueFactoryOutput<F>, string> {
-  return wrap(z.string().transform((value, ctx) =>
-    ZodAdapter.valueOrIssue(factory.tryParse(value), ctx)
-  )) as VvSchema<ValidatedValueFactoryOutput<F>, string>;
+  return stringFactorySchema(factory) as VvSchema<ValidatedValueFactoryOutput<F>, string>;
 }
 
 function number<F extends VvNumberFactory>(factory: F): VvSchema<ValidatedNumberFactoryOutput<F>, number> {
   return wrap(z.number().transform((value, ctx) =>
     ZodAdapter.valueOrIssue(factory.tryParse(value), ctx)
   )) as VvSchema<ValidatedNumberFactoryOutput<F>, number>;
+}
+
+function stringFactorySchema<Output>(
+  factory: ValidatedValueFactory<Output>,
+  outputIsValid: (output: Output) => boolean = (): boolean => true
+): VvSchema<Output, string> {
+  const schema = z.string().transform((input, ctx) => {
+    const result: ValidationResult<Output, string> = factory.tryParse(input);
+    if (!result.success) return ZodAdapter.valueOrIssue(result, ctx);
+    if (!outputIsValid(result.value)) {
+      ctx.addIssue({ code: "custom", message: "Candidate factory must return a CandidateValue.", input });
+      return z.NEVER;
+    }
+    return result.value;
+  });
+  return wrap(schema) as VvSchema<Output, string>;
+}
+
+function candidate<F extends CandidateFactory>(factory: F): VvSchema<CandidateFactoryOutput<F>, string> {
+  return stringFactorySchema(factory, CandidateValue.isCandidateValue) as VvSchema<CandidateFactoryOutput<F>, string>;
 }
 type ValidatedNumberFactoryOutput<F> = F extends abstract new (raw: number) => infer T ? T : never;
 
@@ -146,7 +165,20 @@ function booleanSchema(): VvSchema<boolean, boolean> { return wrap(z.boolean());
 
 export const vv = {
   val,
+  candidate,
   number,
+  refine<Output, Input>(schema: VvSchema<Output, Input>, predicate: (value: Output) => boolean, message?: string): VvSchema<Output, Input> {
+    return wrap((unwrap(schema) as z.ZodType<Output, Input>).refine(predicate, message));
+  },
+  guard<Output>(predicate: (value: unknown) => value is Output, message: string): VvSchema<Output> {
+    return wrap(z.custom<Output>(predicate, message));
+  },
+  expose<Output, Input>(schema: VvSchema<Exposable<Output>, Input>): VvSchema<Output, Input> {
+    return wrap((unwrap(schema) as z.ZodType<Exposable<Output>, Input>).transform(value => value.exposeUnchecked()));
+  },
+  transform<Output, Input, Result>(schema: VvSchema<Output, Input>, convert: (value: Output) => Result): VvSchema<Result, Input> {
+    return wrap((unwrap(schema) as z.ZodType<Output, Input>).transform(convert));
+  },
   JSONEXPOSED<V extends Exposable<unknown>, S extends VvSchema<V, any>>(schema: S): VvSchema<JsonExposed<V>, Input<S>> {
     return wrap(unwrap(schema).transform(value => new JsonExposed(value as V))) as VvSchema<JsonExposed<V>, Input<S>>;
   },

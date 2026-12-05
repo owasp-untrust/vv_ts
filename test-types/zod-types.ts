@@ -6,6 +6,10 @@ const identifier: Identifier = vv_CodingIdentifier.parse("Name");
 const isIdentifier: CodingIdentifier = identifier;
 const Members = vv.array(vv_ClassMember, { min: 0, max: 100 }, UNIQUE, member => member.name);
 void Members; void isIdentifier;
+const relationKindSchema = vv.enum(['OWNS', 'REF', 'UNK']);
+// @ts-expect-error VV schema types do not expose or implement Zod's public schema types.
+const zodRelationKindSchema: z.ZodType<'OWNS' | 'REF' | 'UNK'> = relationKindSchema;
+void zodRelationKindSchema;
 const relaxed = vv.object({ identifier: vv_CodingIdentifier }).optional();
 const relaxedValue: Infer<typeof relaxed> | undefined = relaxed.parse(undefined);
 void relaxedValue;

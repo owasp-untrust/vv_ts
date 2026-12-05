@@ -1,135 +1,92 @@
-# `@untrust/vv`
+﻿# `@untrust/vv`
 
-`@untrust/vv` defines named domain values that cross an explicit runtime validation and normalization boundary. It implements Standard Schema and can be consumed by any compatible Node.js framework adapter.
+VV provides validated domain values and composable request schemas through `@untrust/vv/zod`. Zod 4 performs runtime parsing. VV adds domain value constructors, schema composition, disclosure behavior, and TypeScript inference.
+
+## Import and build
 
 ```ts
 import {
-  classifications, defineTypes, disclosures, noAdditionalValidation,
-  object, regexString
-} from "@untrust/vv";
+  CodingIdentifier,
+  UNIQUE,
+  vv,
+  vv_CodingIdentifier,
+  type Infer,
+  type Input,
+} from "@untrust/vv/zod";
+```
 
-export const mytypes = defineTypes({
-  Username: {
-    archetype: regexString({
-      normalize: value => value.trim().toLowerCase(),
-      bounds: { minimum: 3, maximum: 40 },
-      pattern: /^[a-z][a-z0-9-]*$/,
-      validateAdditional: noAdditionalValidation
-    }),
-    classification: classifications.public(),
-    disclosure: disclosures.public<string>()
+All public APIs are available from `@untrust/vv/zod`.
+
+Build and verify the package from this repository with:
+
+```sh
+npm run build
+npm test
+```
+
+## Domain values
+
+A VV value class validates and normalizes its input, then returns an immutable named value. Extend `ValidatedString` or `ValidatedNumber` for a domain-specific value, or use a built-in value such as `CodingIdentifier`.
+
+```ts
+const parsedIdentifier = CodingIdentifier.tryParse("CustomerName");
+if (parsedIdentifier.success) {
+  const identifier = parsedIdentifier.value;
+  identifier.toPublicString();
+}
+```
+
+Use `exposeUnchecked()` only when code intentionally needs the underlying primitive. String conversion and JSON serialization use the value's disclosure policy.
+
+## Request schemas
+
+Create schemas with `vv.object`, `vv.array`, and `vv.recordMap`. Use VV value classes or schemas as fields and array items.
+
+```ts
+const CreateCustomer = vv.object({
+  name: vv_CodingIdentifier,
+  tags: vv.array(vv_CodingIdentifier, { min: 1, max: 20 }, UNIQUE),
+});
+
+type CreateCustomerOutput = Infer<typeof CreateCustomer>;
+type CreateCustomerInput = Input<typeof CreateCustomer>;
+
+const input: CreateCustomerInput = {
+  name: "CustomerName",
+  tags: ["new"],
+};
+const customer: CreateCustomerOutput = CreateCustomer.parse(input);
+```
+
+Schemas expose `parse`, `safeParse`, `optional()`, `nullable()`, and `default()`. Array bounds are inclusive; item errors include their array index. `UNIQUE` compares normalized VV values and structural keys. Use `ALLOWDUPS` when duplicate items are permitted.
+
+For rules that need I/O or other cross-validation, use `CandidateValue` and `vv.candidate()` instead of constructing the final domain value during syntax validation. A candidate keeps its locally validated primitive private. `crossValidate()` or `crossValidateAsync()` receives that primitive for the check; only a successful check calls the candidate's finalizer and returns the full value. A candidate has no `exposeUnchecked()` method.
+
+```ts
+class AccountNameCandidate extends CandidateValue<string, AccountName> {
+  private constructor(name: string) {
+    super(name, (validatedName: string): AccountName => new AccountName(validatedName));
   }
-});
 
-const username = mytypes.Username(" Alice ");
-username.exposeUnchecked(); // "alice"
+  static tryParse(input: string): ValidationResult<AccountNameCandidate, string> {
+    if (!/^[a-z][a-z0-9]{2,20}$/u.test(input)) {
+      return ValidationResult.failure(input, ["Account name syntax is invalid."]);
+    }
+    return ValidationResult.success(new AccountNameCandidate(input));
+  }
+}
+
+const accountNameCandidate = vv.candidate(AccountNameCandidate);
+const syntaxValidated = accountNameCandidate.parse("alice");
+const availableName = await syntaxValidated.crossValidateAsync(async (name: string) =>
+  await accountNameExists(name) ? { message: "The account name is already taken." } : null
+);
 ```
 
-Definitions must choose both a classification and a disclosure policy. Built-in
-archetypes own their security-critical sequence: raw bounds, parsing, trait
-normalization, archetype validation, domain bounds, then additional validation.
-Additional validation can reject a value but cannot bypass earlier checks.
+`vv.recordMap` validates object keys and values and returns a `JsonMap`. The map retains validated keys in memory and serializes to a safe JSON object.
 
-`singleLine` and `multiline` require bounds and explicit tab, Unicode
-`OtherSymbol`, and path-safety decisions. They reject malformed UTF-16 and
-Unicode categories outside the library allowlist, normalize to NFC, and check
-bounds again. `boundedValue` requires both serialized-input length bounds and
-parsed-value bounds for numbers, dates, and other ordered domains.
-`regexString` is full-match and bounded, but native JavaScript has no reliable
-regex timeout; patterns must be structurally safe or use a timeout-capable engine.
+Raw Zod schemas cannot be passed into VV composition functions. Create or adapt a VV value class or schema before using it in a VV object, array, or map.
 
-For resource-dependent rules, `ValueType.prepare()` returns a distinct
-`CrossValidationCandidate`, not the final named value. Its `crossValidate` and
-`crossValidateAsync` receivers are the only typed path to the finalized value,
-so a locally valid username cannot accidentally be used before uniqueness,
-authorization, or existence checks complete.
+## Disclosure
 
-Use it at the request boundary:
-
-```ts
-const CreateUser = object({ username: mytypes.Username });
-app.post("/users", { body: CreateUser }, (req, res) => {
-  req.body.username; // nominal Username value
-});
-```
-
-Use `array` for bounded collections of VV values or nested VV schemas:
-
-```ts
-const Batch = object({
-  usernames: array(mytypes.Username, { minimum: 1, maximum: 100 })
-});
-```
-
-Import `array` alongside `object`. Bounds are inclusive, mandatory, and fixed
-when the schema is created. VV rejects non-arrays or out-of-range lengths
-before item validation, validates each item, and reports errors with indexed
-paths. The output is a frozen, readonly array of validated items. Array item
-schemas must themselves be VV-minted. Apply a separate request-byte limit too.
-
-Custom archetypes and disclosures are explicit unchecked escape hatches:
-
-```ts
-const even = defineUncheckedCustomArchetype({
-  kind: "company.even",
-  details: { primitive: "number" },
-  validate(input) { /* return a ValidationResult<number> */ }
-});
-
-const lastFour = defineUncheckedCustomDisclosure({
-  kind: "company.last-four",
-  toPublicValue: value => `****${value.slice(-4)}`,
-  toPublicString: value => `****${value.slice(-4)}`
-});
-```
-
-The library prevents ordinary checked TypeScript from constructing or interchanging named values, but TypeScript assertions and `any` can bypass static types. Unchecked custom factories must be security-reviewed because the core cannot enforce their validation or disclosure behavior.
-
-## Zod 4 domain schemas
-
-The additive Zod API is available from `@untrust/vv/zod`. It uses concrete,
-immutable validated objects and makes disclosure a property of the value (and,
-for JSON only, an explicit schema decision). Zod is its runtime validation
-engine; public schemas are VV-owned `VvSchema<Output, Input>` values. Use
-`Infer<typeof schema>` and `Input<typeof schema>` for their TypeScript output
-and input types.
-
-```ts
-import { CodingIdentifier, UNIQUE, vv } from "@untrust/vv/zod";
-
-const vv_CodingIdentifier = vv.val(CodingIdentifier);
-const vv_Example = vv.object({
-  internalName: vv_CodingIdentifier,
-  publishedName: vv.JSONEXPOSED(vv_CodingIdentifier),
-  tags: vv.array(vv_CodingIdentifier, { min: 1, max: 20 }, UNIQUE)
-});
-
-const value = vv_Example.parse({
-  internalName: "CustomerName",
-  publishedName: "CustomerName",
-  tags: ["CustomerName"]
-});
-```
-
-VV schemas expose parsing and the relaxation operations `optional()`,
-`nullable()`, and `default()`. They do not expose Zod's constraint-adding
-methods (`refine()`, `check()`, and similar), object configuration methods, or
-raw Zod schema composition. Configure constraints in VV constructors such as
-`object`, `array`, and `recordMap`; compose schemas created by `vv` or pass VV
-value factories.
-
-`JSON.stringify(value)` produces `{"internalName":"****","publishedName":"CustomerName","tags":["****"]}`.
-
-Prefer passing and storing the VV validated objects themselves. Do **not** copy
-them into a simplified raw structure by calling `exposeUnchecked()` for every
-member: retaining VV objects preserves the disclosure policy in logs and JSON
-serialization. `exposeUnchecked()` is an intentional escape hatch for a
-third-party or backward-compatibility boundary; new application code should
-continue to use the validated object directly.
-
-`vv.JSONEXPOSED(...)` is the conspicuous, schema-local exception for a field
-whose raw value may be serialized to JSON. It does not change `toString()` or
-allow implicit primitive conversion. `vv.recordMap(...)` validates and keeps
-its object keys as validated values, and `UNIQUE` compares VV values by their
-validated content (including nested structural keys), not object identity.
-"# vv_ts" 
+Validated values use the disclosure policy selected by their value class when converted to strings or JSON. `CodingIdentifier` uses public disclosure because identifiers are not inherently sensitive. Value classes that hold sensitive data can use `RedactedDisclosure`. `vv.JSONEXPOSED` opts a field into raw JSON serialization; it does not change the value's ordinary string disclosure. Choose redacted disclosure only for values that are actually sensitive.
