@@ -1,7 +1,22 @@
 import { z } from "zod";
-import { ALLOWDUPS, CodingIdentifier, UNIQUE, vv, vv_CodingIdentifier, vv_ClassMember, type Infer } from "@untrust/vv/zod";
+import { ALLOWDUPS, UNIQUE, vv, type VVInfer } from "@untrust/vv/zod";
+import { PUBLIC, type PublicDisclosure } from "@untrust/vv/zod";
+import { CodingIdentifier } from "@untrust/vv/prebuilt";
+import { PrintableAscii } from "@untrust/vv/prebuilt";
+import { vv_ClassMember } from "../packages/vv/test/fixtures/ClassDiagramSchemas.js";
 
-type Identifier = Infer<typeof vv_CodingIdentifier>;
+class MemberName extends PrintableAscii<PublicDisclosure> {
+  constructor(value: string) { super(value, PUBLIC); }
+  protected min() { return 0; }
+  protected max() { return 1000; }
+}
+
+const vv_CodingIdentifier = vv.val(CodingIdentifier);
+const vv_MemberNameOrEmpty = vv.union([MemberName, vv.enum([""])]);
+const memberNameOrEmptyOutput: MemberName | "" = vv_MemberNameOrEmpty.parse("MemberName");
+void memberNameOrEmptyOutput;
+
+type Identifier = VVInfer<typeof vv_CodingIdentifier>;
 const identifier: Identifier = vv_CodingIdentifier.parse("Name");
 const isIdentifier: CodingIdentifier = identifier;
 const Members = vv.array(vv_ClassMember, { min: 0, max: 100 }, UNIQUE, member => member.name);
@@ -11,7 +26,7 @@ const relationKindSchema = vv.enum(['OWNS', 'REF', 'UNK']);
 const zodRelationKindSchema: z.ZodType<'OWNS' | 'REF' | 'UNK'> = relationKindSchema;
 void zodRelationKindSchema;
 const relaxed = vv.object({ identifier: vv_CodingIdentifier }).optional();
-const relaxedValue: Infer<typeof relaxed> | undefined = relaxed.parse(undefined);
+const relaxedValue: VVInfer<typeof relaxed> | undefined = relaxed.parse(undefined);
 void relaxedValue;
 // @ts-expect-error VV schemas do not expose Zod's constraint-adding API
 vv.object({ identifier: vv_CodingIdentifier }).refine(value => value.identifier);

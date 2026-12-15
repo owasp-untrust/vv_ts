@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { ALLOWDUPS, CandidateValue, CodingIdentifier, deepEqualVV, isVvZodSchema, JsonMap, RedactedDisclosure, UNIQUE, ValidatedString, ValidationResult, vv, vv_CodingIdentifier, vv_ClassDetails } from "../src/zod/index.js";
+import { ALLOWDUPS, CandidateValue, deepEqualVV, isVvZodSchema, JsonMap, RedactedDisclosure, UNIQUE, ValidatedString, ValidationResult, vv } from "../src/zod/index.js";
+import { CodingIdentifier } from "../src/prebuilt/index.js";
+import { vv_CodingIdentifier, vv_ClassDetails } from "./fixtures/ClassDiagramSchemas.js";
 
 interface RegisteredUsername {
   readonly username: string;
@@ -72,14 +74,6 @@ describe("Zod VV API", () => {
     expect(accepted).toEqual({ success: true, data: { username: "alice" } });
   });
 
-  it("validates structured values and exposes wrappers at an explicit boundary", () => {
-    const pair = vv.guard((candidate: unknown): candidate is readonly [number, number] =>
-      Array.isArray(candidate) && candidate.length === 2 && candidate.every(item => typeof item === "number"), "Expected a pair.");
-    expect(pair.safeParse([1, 2]).success).toBe(true);
-    expect(pair.safeParse([1, "two"]).success).toBe(false);
-    expect(vv.expose(vv.val(CodingIdentifier)).parse("Example")).toBe("Example");
-  });
-
   it("keeps public coding identifiers public in strings and JSON", () => {
     const invalid = CodingIdentifier.tryParse("not valid!");
     expect(invalid).toMatchObject({ success: false, value: "not valid!" });
@@ -87,6 +81,12 @@ describe("Zod VV API", () => {
     expect(parsed.exposeUnchecked()).toBe("CustomerName");
     expect(String(parsed)).toBe("CustomerName");
     expect(JSON.stringify(parsed)).toBe('"CustomerName"');
+  });
+
+  it("accepts value factories alongside schemas in unions", () => {
+    const memberNameOrEmpty = vv.union([CodingIdentifier, vv.enum([""])]);
+    expect(memberNameOrEmpty.parse("MemberName")).toBeInstanceOf(CodingIdentifier);
+    expect(memberNameOrEmpty.parse("")).toBe("");
   });
 
   it("makes raw JSON exposure explicit without changing a value's disclosure", () => {

@@ -12,7 +12,8 @@
     "skipLibCheck": true,
     "baseUrl": ".",
     "paths": {
-      "@untrust/vv/zod": ["packages/vv/src/zod/index.ts"]
+      "@untrust/vv/zod": ["packages/vv/src/zod/index.ts"],
+      "@untrust/vv/prebuilt": ["packages/vv/src/prebuilt/index.ts"]
     }
   }
 }

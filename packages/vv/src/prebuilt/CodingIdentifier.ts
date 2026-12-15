@@ -1,6 +1,6 @@
-import { PUBLIC, PublicDisclosure } from "./PublicDisclosure.js";
-import { ValidatedValue } from "./ValidatedValue.js";
-import { ValidationResult, type ValidationResult as Result } from "./ValidationResult.js";
+import { PUBLIC, PublicDisclosure } from "../zod/PublicDisclosure.js";
+import { ValidatedValue } from "../zod/ValidatedValue.js";
+import { ValidationResult, type ValidationResult as Result } from "../zod/ValidationResult.js";
 
 const IDENTIFIER = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 

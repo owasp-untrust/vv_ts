@@ -27,6 +27,7 @@ try {
   const dependentPackages = [
     resolve(vvRoot, "../mandate/node_modules/@untrust/vv"),
     resolve(vvRoot, "../codaigram/node_modules/@untrust/vv"),
+    resolve(vvRoot, "../codaigram/shared/node_modules/@untrust/vv"),
     resolve(vvRoot, "../codaigram/codAIgram-bridge/node_modules/@untrust/vv"),
     resolve(vvRoot, "../codaigram/bridge-protocol/node_modules/@untrust/vv")
   ];

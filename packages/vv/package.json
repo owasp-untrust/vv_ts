@@ -1,16 +1,18 @@
 {
   "name": "@untrust/vv",
-  "version": "0.1.19",
+  "version": "0.1.23",
   "type": "module",
   "exports": {
     "./zod": {
       "types": "./dist/zod/index.d.ts",
       "default": "./dist/zod/index.js"
+    },
+    "./prebuilt": {
+      "types": "./dist/prebuilt/index.d.ts",
+      "default": "./dist/prebuilt/index.js"
     }
   },
-  "files": [
-    "dist/zod"
-  ],
+  "files": ["dist/zod", "dist/prebuilt"],
   "scripts": {
     "build": "tsc -b"
   },
@@ -18,3 +20,4 @@
     "zod": "^4.6.7"
   }
 }
+

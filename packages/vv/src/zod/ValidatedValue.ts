@@ -76,13 +76,30 @@ export abstract class ValidatedRegex<D extends DisclosurePolicy<string, unknown>
   }
 
   protected normalizeOrUndefine(value: string): string | undefined {
-    const normalized = value.normalize("NFC").trim();
+    const normalized = value.normalize("NFC");
     if (!this.regexp().test(normalized)) return undefined;
     return normalized;
 
   }
 
   protected abstract regexp() : RegExp;
+}
+
+/** Regex validated text that is NFC normalized and trimmed before validation. */
+export abstract class TrimmedRegex<D extends DisclosurePolicy<string, unknown>>
+  extends ValidatedString<D>
+{
+  protected constructor(value: string, min: number, max: number, disclosure: D) {
+    super(value, min, max, disclosure);
+  }
+
+  protected normalizeOrUndefine(value: string): string | undefined {
+    const normalized: string = value.normalize("NFC").trim();
+    if (!this.regexp().test(normalized)) return undefined;
+    return normalized;
+  }
+
+  protected abstract regexp(): RegExp;
 }
 
 export abstract class ValidatedNumber<D extends DisclosurePolicy<number, unknown>>
