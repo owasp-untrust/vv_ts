@@ -1,5 +1,6 @@
 import type { DisclosurePolicy } from "../zod/DisclosurePolicy.js";
-import { ValidatedString } from "../zod/ValidatedValue.js";
+import { err, ok, type Result } from "neverthrow";
+import { ValidatedString, ValidationError } from "../zod/ValidatedValue.js";
 
 /** Abstract technical base for domain values containing single-line Unicode text. */
 export abstract class SingleLineUnicode<D extends DisclosurePolicy<string, unknown>> extends ValidatedString<D> {
@@ -7,8 +8,10 @@ export abstract class SingleLineUnicode<D extends DisclosurePolicy<string, unkno
     super(value, minimumLength, maximumLength, disclosure);
   }
 
-  protected normalizeOrUndefine(value: string): string | undefined {
-    return hasWellFormedUnicodeWithoutDisallowedControls(value, false, false) ? value : undefined;
+  protected normalizeOrError(value: string): Result<string, ValidationError> {
+    return hasWellFormedUnicodeWithoutDisallowedControls(value, false, false)
+      ? ok(value)
+      : err(new ValidationError(value, this.validityDescription()));
   }
 
   protected validityDescription(): string {
@@ -22,9 +25,11 @@ export abstract class MultilineUnicode<D extends DisclosurePolicy<string, unknow
     super(value, minimumLength, maximumLength, disclosure);
   }
 
-  protected normalizeOrUndefine(value: string): string | undefined {
+  protected normalizeOrError(value: string): Result<string, ValidationError> {
     const canonicalized: string = value.replace(/\r\n?/gu, "\n");
-    return hasWellFormedUnicodeWithoutDisallowedControls(canonicalized, true, this.allowsTab()) ? canonicalized : undefined;
+    return hasWellFormedUnicodeWithoutDisallowedControls(canonicalized, true, this.allowsTab())
+      ? ok(canonicalized)
+      : err(new ValidationError(value, this.validityDescription()));
   }
 
   protected allowsTab(): boolean {

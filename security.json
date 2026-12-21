@@ -1,0 +1,11 @@
+{
+  "requireNullishJustification": true,
+  "minimumJustificationCharacters": 120,
+  "nullishJustificationMarker": "UNTRUST-ALLOW-NULLISH:",
+  "enforceMemberState": true,
+  "memberPrefix": "",
+  "disallowDynamicObjectAccess": true,
+  "disallowObjectComposition": true,
+  "requireMapInsteadOfRecord": true,
+  "detectSupersetTypes": true
+}

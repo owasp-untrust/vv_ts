@@ -4,4 +4,4 @@ export interface Exposable<T> {
   toPublicString(): string;
 }
 
-export type ExposedType<V extends Exposable<unknown>> = ReturnType<V["exposeUnchecked"]>;
+export type ExposedTypeT<V extends Exposable<unknown>> = ReturnType<V["exposeUnchecked"]>;

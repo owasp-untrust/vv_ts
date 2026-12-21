@@ -1,6 +1,6 @@
 import { PUBLIC, PublicDisclosure } from "../zod/PublicDisclosure.js";
-import { ValidatedValue } from "../zod/ValidatedValue.js";
-import { ValidationResult, type ValidationResult as Result } from "../zod/ValidationResult.js";
+import { err, ok, type Result } from "neverthrow";
+import { ValidatedValue, ValidationError } from "../zod/ValidatedValue.js";
 
 const IDENTIFIER = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 
@@ -9,14 +9,18 @@ export class CodingIdentifier extends ValidatedValue<string, PublicDisclosure> {
   // Code identifiers describe structure; they are not inherently personal or secret data.
   private constructor(value: string) { super(value, 1, 100, PUBLIC); }
 
-  static tryParse(input: string): Result<CodingIdentifier, string> {
-    const normalized: string | undefined = normalizeIdentifier(input);
-    if (!normalized || normalized.length > 100) return ValidationResult.failure(input, ["A coding identifier must be 1 to 100 characters and start with a letter or underscore."]);
-    return ValidationResult.success(new CodingIdentifier(normalized));
+  static tryParse(input: string): Result<CodingIdentifier, ValidationError> {
+    if (input.length < 1 || input.length > 100) return err(new ValidationError(input.length, "out of bounds"));
+    const normalized: string = normalizeIdentifier(input);
+    if (!normalized) return err(new ValidationError(input, "A coding identifier must start with a letter or underscore and contain only letters, digits, and underscores."));
+    return ok(new CodingIdentifier(normalized));
   }
 
-  protected normalizeOrUndefine(value: string): string | undefined {
-    return normalizeIdentifier(value);
+  protected normalizeOrError(value: string): Result<string, ValidationError> {
+    const normalized: string = normalizeIdentifier(value);
+    return normalized
+      ? ok(normalized)
+      : err(new ValidationError(value, this.validityDescription()));
   }
 
   protected isBounded(value: string, minimum: number, maximum: number): boolean {
@@ -26,7 +30,7 @@ export class CodingIdentifier extends ValidatedValue<string, PublicDisclosure> {
   protected validityDescription(): string { return "Must start with a letter or underscore and contain only letters, digits, and underscores."; }
 }
 
-function normalizeIdentifier(value: string): string | undefined {
+function normalizeIdentifier(value: string): string {
   const normalized: string = value.normalize("NFC").trim();
-  return IDENTIFIER.test(normalized) ? normalized : undefined;
+  return IDENTIFIER.test(normalized) ? normalized : "";
 }

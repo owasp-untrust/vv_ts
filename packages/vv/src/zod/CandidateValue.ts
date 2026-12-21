@@ -1,8 +1,12 @@
-import type { StandardSchemaV1 } from "./StandardSchemaV1.js";
+import { err, ok, type Result } from "neverthrow";
+import type { StandardSchemaV1 } from "@standard-schema/spec";
 
-export type CandidateValidationResult<Value> =
+export type CandidateValidationResultT<Value> =
   | { readonly success: true; readonly data: Value }
-  | { readonly success: false; readonly error: { readonly issues: readonly StandardSchemaV1.Issue[] } };
+  | {
+      readonly success: false;
+      readonly error: { readonly issues: readonly StandardSchemaV1.Issue[] };
+    };
 
 /**
  * Syntax-validated values that still need an external or asynchronous check.
@@ -22,17 +26,17 @@ export abstract class CandidateValue<Primitive, FinalValue> {
     return typeof value === "object" && value !== null && #primitive in value && #finish in value;
   }
 
-  crossValidate(check: (candidate: Primitive) => StandardSchemaV1.Issue | null): CandidateValidationResult<FinalValue> {
-    const problem: StandardSchemaV1.Issue | null = check(this.#primitive);
-    return problem === null
+  crossValidate(check: (candidate: Primitive) => Result<void, StandardSchemaV1.Issue>): CandidateValidationResultT<FinalValue> {
+    const result: Result<void, StandardSchemaV1.Issue> = check(this.#primitive);
+    return result.isOk()
       ? { success: true, data: this.#finish(this.#primitive) }
-      : { success: false, error: { issues: [problem] } };
+      : { success: false, error: { issues: [result.error] } };
   }
 
-  async crossValidateAsync(check: (candidate: Primitive) => Promise<StandardSchemaV1.Issue | null>): Promise<CandidateValidationResult<FinalValue>> {
-    const problem: StandardSchemaV1.Issue | null = await check(this.#primitive);
-    return problem === null
+  async crossValidateAsync(check: (candidate: Primitive) => Promise<Result<void, StandardSchemaV1.Issue>>): Promise<CandidateValidationResultT<FinalValue>> {
+    const result: Result<void, StandardSchemaV1.Issue> = await check(this.#primitive);
+    return result.isOk()
       ? { success: true, data: this.#finish(this.#primitive) }
-      : { success: false, error: { issues: [problem] } };
+      : { success: false, error: { issues: [result.error] } };
   }
 }

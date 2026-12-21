@@ -1,5 +1,4 @@
-export * from "./StandardSchemaV1.js";
-export * from "./ValidationResult.js";
+export type { StandardSchemaV1 } from "@standard-schema/spec";
 export * from "./DisclosurePolicy.js";
 export * from "./RedactedDisclosure.js";
 export * from "./PublicDisclosure.js";

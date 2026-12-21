@@ -5,4 +5,4 @@ export class PublicDisclosure implements DisclosurePolicy<string, string> {
   toPublicRepresentation(value: string): string { return value; }
 }
 
-export const PUBLIC = new PublicDisclosure();
+export const PUBLIC: PublicDisclosure = new PublicDisclosure();

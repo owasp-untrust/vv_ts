@@ -8,7 +8,7 @@ A parsed VV output is a collection of VV value objects, not a collection of unwr
 
 Access the underlying primitive only through `exposeUnchecked()`, and only at a deliberate compatibility boundary where a third-party or built-in API requires it. Do not store the extracted primitive, return it as the domain value, or use it to replace the VV object. For output that must be serialized to JSON, use the dedicated `JsonExposed` mechanism and document that decision.
 
-`vv.guard()` and `vv.expose()` are deprecated. `vv.guard()` creates a schema whose output is a plain value without VV disclosure behavior; `vv.expose()` removes a VV wrapper from schema output. Define a VV value class for custom validation and compose it with `vv.val()` instead. Continue composing existing VV schemas with `vv.object`, `vv.array`, `vv.union`, and `vv.refine` while preserving their wrapped output values.
+`vv.guard()` and `vv.expose()` are deprecated. `vv.guard()` creates a schema whose output is a plain value without VV disclosure behavior; `vv.expose()` removes a VV wrapper from schema output. Define a VV value class for custom validation and compose it with `vv.val()` instead. Compose existing VV schemas with `vv.object`, `vv.array`, and `vv.union` while preserving their wrapped output values.
 
 ## Import and build
 
@@ -32,7 +32,7 @@ A VV value class validates and normalizes its input, then returns an immutable n
 
 ```ts
 const parsedIdentifier = CodingIdentifier.tryParse("CustomerName");
-if (parsedIdentifier.success) {
+if (parsedIdentifier.isOk()) {
   const identifier = parsedIdentifier.value;
   identifier.toPublicString();
 }
@@ -66,19 +66,24 @@ const customer: CreateCustomerOutput = CreateCustomer.parse(input);
 
 Schemas expose `parse`, `safeParse`, `optional()`, `nullable()`, and `default()`. Parsing returns VV value objects for domain fields, preserving their disclosure behavior. Array bounds are inclusive; item errors include their array index. `UNIQUE` compares normalized VV values and structural keys. Use `ALLOWDUPS` when duplicate items are permitted.
 
+Prefer to avoid `vv.refine()`. When you control an interface's shape, design it so valid cases can be described directly with object schemas, unions, and domain value classes instead of adding a refinement rule. Use `vv.refine()` when the interface shape is fixed or the relationship between its validated fields cannot be expressed through schema composition.
+
 For rules that need I/O or other cross-validation, use `CandidateValue` and `vv.candidate()` instead of constructing the final domain value during syntax validation. A candidate keeps its locally validated primitive private. `crossValidate()` or `crossValidateAsync()` receives that primitive for the check; only a successful check calls the candidate's finalizer and returns the full value. A candidate has no `exposeUnchecked()` method.
 
 ```ts
+import { err, ok, type Result } from "neverthrow";
+import { CandidateValue, ValidationError } from "@untrust/vv/zod";
+
 class AccountNameCandidate extends CandidateValue<string, AccountName> {
   private constructor(name: string) {
     super(name, (validatedName: string): AccountName => new AccountName(validatedName));
   }
 
-  static tryParse(input: string): ValidationResult<AccountNameCandidate, string> {
+  static tryParse(input: string): Result<AccountNameCandidate, ValidationError> {
     if (!/^[a-z][a-z0-9]{2,20}$/u.test(input)) {
-      return ValidationResult.failure(input, ["Account name syntax is invalid."]);
+      return err(new ValidationError(input, "Account name syntax is invalid."));
     }
-    return ValidationResult.success(new AccountNameCandidate(input));
+    return ok(new AccountNameCandidate(input));
   }
 }
 

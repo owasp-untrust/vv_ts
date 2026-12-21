@@ -14,8 +14,8 @@ export abstract class PrintableAscii<D extends DisclosurePolicy<string, unknown>
   protected abstract max(): number;
 
   protected override isBounded(value: string, _min: number, _max: number): boolean {
-    const minimum = this.min();
-    const maximum = this.max();
+    const minimum: number = this.min();
+    const maximum: number = this.max();
     return Number.isSafeInteger(minimum)
       && Number.isSafeInteger(maximum)
       && minimum <= maximum

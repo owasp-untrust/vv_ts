@@ -1,0 +1,8 @@
+{
+  "apiBans": "api-bans.json",
+  "security": "security.json",
+  "cleanCode": "clean-code.json",
+  "logging": "logging.json",
+  "compiler": "compiler.json",
+  "vv": "vv.json"
+}

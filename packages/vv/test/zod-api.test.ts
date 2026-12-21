@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { err, ok, type Result } from "neverthrow";
 import { z } from "zod";
-import { ALLOWDUPS, CandidateValue, deepEqualVV, isVvZodSchema, JsonMap, RedactedDisclosure, UNIQUE, ValidatedString, ValidationResult, vv } from "../src/zod/index.js";
+import { ALLOWDUPS, CandidateValue, deepEqualVV, isVvZodSchema, JsonMap, RedactedDisclosure, UNIQUE, ValidatedString, ValidationError, vv } from "../src/zod/index.js";
 import { CodingIdentifier } from "../src/prebuilt/index.js";
 import { vv_CodingIdentifier, vv_ClassDetails } from "./fixtures/ClassDiagramSchemas.js";
 
@@ -13,20 +14,22 @@ class UsernameCandidate extends CandidateValue<string, RegisteredUsername> {
     super(username, (validatedUsername: string): RegisteredUsername => Object.freeze({ username: validatedUsername }));
   }
 
-  static tryParse(input: string): ValidationResult<UsernameCandidate, string> {
+  static tryParse(input: string): Result<UsernameCandidate, ValidationError> {
     if (!/^[a-z][a-z0-9]{2,20}$/u.test(input)) {
-      return ValidationResult.failure(input, ["Username syntax is invalid."]);
+      return err(new ValidationError(input, "Username syntax is invalid."));
     }
-    return ValidationResult.success(new UsernameCandidate(input));
+    return ok(new UsernameCandidate(input));
   }
 }
 
 class SecretText extends ValidatedString<RedactedDisclosure> {
   constructor(value: string) { super(value, 1, 100, new RedactedDisclosure()); }
 
-  protected normalizeOrUndefine(value: string): string | undefined {
+  protected normalizeOrError(value: string): Result<string, ValidationError> {
     const normalized: string = value.trim();
-    return normalized.length > 0 ? normalized : undefined;
+    return normalized.length > 0
+      ? ok(normalized)
+      : err(new ValidationError(value, this.validityDescription()));
   }
 
   protected validityDescription(): string { return "Secret text cannot be empty."; }
@@ -65,18 +68,19 @@ describe("Zod VV API", () => {
 
     expect("exposeUnchecked" in parsedCandidate.data).toBe(false);
     expect(parsedCandidate.data.crossValidate((username: string) =>
-      username === "alice" ? { message: "The username is already registered." } : null
+      username === "alice" ? err({ message: "The username is already registered." }) : ok(undefined)
     )).toMatchObject({ success: false, error: { issues: [{ message: "The username is already registered." }] } });
 
     const accepted = await parsedCandidate.data.crossValidateAsync(async (username: string) =>
-      username === "alice" ? null : { message: "The username could not be verified." }
+      username === "alice" ? ok(undefined) : err({ message: "The username could not be verified." })
     );
     expect(accepted).toEqual({ success: true, data: { username: "alice" } });
   });
 
   it("keeps public coding identifiers public in strings and JSON", () => {
     const invalid = CodingIdentifier.tryParse("not valid!");
-    expect(invalid).toMatchObject({ success: false, value: "not valid!" });
+    expect(invalid.isErr()).toBe(true);
+    if (invalid.isErr()) expect(invalid.error).toMatchObject({ input: "not valid!" });
     const parsed = vv_CodingIdentifier.parse(" CustomerName ");
     expect(parsed.exposeUnchecked()).toBe("CustomerName");
     expect(String(parsed)).toBe("CustomerName");
