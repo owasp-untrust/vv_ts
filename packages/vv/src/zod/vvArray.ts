@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { deepEqualVV } from "./deepEqualVV.js";
-import { type ValidatedValueFactory, type ValidatedValueFactoryOutputT } from "./vv.js";
+import { type ValidatedValueFactory, type ValidatedValueFactoryOutputT } from "./vvTypes.js";
 import { ZodAdapter } from "./ZodAdapter.js";
 
 export type ArrayBoundsT = Readonly<{ min: number; max: number }>;

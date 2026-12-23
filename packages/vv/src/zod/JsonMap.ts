@@ -2,7 +2,6 @@
 export interface JsonMapKey {
   exposeUnchecked(): string;
 }
-
 // UNTRUST-ALLOW-RECORD: The JSON serialization boundary requires an ordinary string-keyed object; using Map would change JSON.stringify output and consumers' wire format.
 type JsonRecordT<Value> = Record<string, Value>;
 
@@ -13,6 +12,7 @@ export class JsonMap<K extends JsonMapKey, V> implements Iterable<readonly [K, V
   }
 
   set(key: K, value: V): this {
+    if (Object.isFrozen(this)) throw new TypeError("Cannot modify a protected JsonMap.");
     const canonical: string = key.exposeUnchecked();
     const old: { readonly key: K; value: V } | undefined = this.#entries.get(canonical);
     if (old) old.value = value;
@@ -33,6 +33,7 @@ export class JsonMap<K extends JsonMapKey, V> implements Iterable<readonly [K, V
   }
 
   delete(key: K): boolean {
+    if (Object.isFrozen(this)) throw new TypeError("Cannot modify a protected JsonMap.");
     return this.#entries.delete(key.exposeUnchecked());
   }
 

@@ -39,7 +39,7 @@ export const ZodAdapter: ZodAdapterApi = {
       .pipe(recordSchema);
 
     return boundedRecordSchema.transform((record: RecordInputT<V>, ctx: z.RefinementCtx): JsonMap<K, V> =>
-      transformRecordMap(record, ctx, keySchema)
+      Object.freeze(transformRecordMap(record, ctx, keySchema)) as JsonMap<K, V>
     ) as unknown as z.ZodType<JsonMap<K, V>, RecordInputT<z.input<typeof valueSchema>>>;
   }
 };

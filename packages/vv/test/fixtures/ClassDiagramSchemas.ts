@@ -4,7 +4,15 @@ import { ALLOWDUPS, UNIQUE } from "../../src/zod/vvArray.js";
 import { vv, type VVInfer, type VvSchema } from "../../src/zod/vv.js";
 
 export const vv_CodingIdentifier = vv.val(CodingIdentifier);
-export type CompositeTypeT = CodingIdentifier | CodingIdentifier[] | JsonMap<CodingIdentifier, CompositeTypeT>;
+export interface CompositeMapT extends Iterable<readonly [CodingIdentifier, CompositeTypeT]> {
+  readonly size: number;
+  get(key: CodingIdentifier): CompositeTypeT | undefined;
+  has(key: CodingIdentifier): boolean;
+  hasCanonical(key: string): boolean;
+  entries(): IterableIterator<readonly [CodingIdentifier, CompositeTypeT]>;
+  toJSON(): object;
+}
+export type CompositeTypeT = CodingIdentifier | readonly CodingIdentifier[] | CompositeMapT;
 export const vv_CompositeType: VvSchema<CompositeTypeT, unknown> = vv.lazy(() => vv.union([
   vv_CodingIdentifier,
   vv.array(CodingIdentifier, { min: 1, max: 20 }, UNIQUE),
