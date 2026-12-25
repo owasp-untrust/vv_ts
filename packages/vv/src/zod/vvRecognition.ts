@@ -2,417 +2,241 @@ import { JsonMap } from "./JsonMap.js";
 import { CandidateValue } from "./CandidateValue.js";
 import { JsonExposed } from "./JsonExposed.js";
 import { ValidatedValue } from "./ValidatedValue.js";
-import {
-  outputEvidenceOf,
-  runtimeInfoOf,
-  type RuntimeSchemaInfo,
-  type RuntimeSchemaNode,
-} from "./vvRuntime.js";
-import type { VvEntryT, VvSchema } from "./vvTypes.js";
+import { outputEvidenceOf, runtimeInfoOf, type RuntimeSchemaInfo, type RuntimeSchemaNode } from "./vvRuntime.js";
+import type { VvEntryT } from "./vvTypes.js";
 
 export interface RuntimeAugmentationRule {
   readonly targets: readonly string[];
   readonly fields: Readonly<Record<string, VvEntryT>>;
 }
 
-interface ComparisonState {
-  readonly active: Map<RuntimeSchemaInfo, Set<RuntimeSchemaInfo>>;
-}
+type Info = RuntimeSchemaInfo;
+type Node = RuntimeSchemaNode;
+type State = Map<Info, Set<Info>>;
+type ValueCheck = { readonly value: unknown };
+const state = (): State => new Map();
+const inner = (node: { readonly inner: unknown }): Info => runtimeInfoOf(node.inner as VvEntryT);
+const isObject = (value: unknown): value is object => typeof value === "object" && value !== null;
+const evidenceOf = (value: unknown): Info | undefined => isObject(value) ? outputEvidenceOf(value) : undefined;
+const isRecord = (value: unknown): value is object => isObject(value) && !Array.isArray(value) && !(value instanceof JsonMap);
 
-function state(): ComparisonState {
-  return { active: new Map<RuntimeSchemaInfo, Set<RuntimeSchemaInfo>>() };
-}
-
-function pairAlreadyActive(source: RuntimeSchemaInfo, target: RuntimeSchemaInfo, current: ComparisonState): boolean {
-  const targets: Set<RuntimeSchemaInfo> | undefined = current.active.get(source);
-  return targets?.has(target) ?? false;
-}
-
-function enterPair(source: RuntimeSchemaInfo, target: RuntimeSchemaInfo, current: ComparisonState): void {
-  let targets: Set<RuntimeSchemaInfo> | undefined = current.active.get(source);
-  if (!targets) {
-    targets = new Set<RuntimeSchemaInfo>();
-    current.active.set(source, targets);
-  }
+function withPair(source: Info, target: Info, current: State, compare: () => boolean): boolean {
+  let targets = current.get(source);
+  if (targets?.has(target)) return true;
+  if (!targets) current.set(source, targets = new Set());
   targets.add(target);
-}
-
-function leavePair(source: RuntimeSchemaInfo, target: RuntimeSchemaInfo, current: ComparisonState): void {
-  const targets: Set<RuntimeSchemaInfo> | undefined = current.active.get(source);
-  targets?.delete(target);
-  if (targets?.size === 0) current.active.delete(source);
-}
-
-function baseNode(info: RuntimeSchemaInfo): RuntimeSchemaNode {
-  let current: RuntimeSchemaInfo = info;
-  const wrappers: Set<RuntimeSchemaInfo> = new Set<RuntimeSchemaInfo>();
-  while (current.node.kind === "refine" || current.node.kind === "optional" || current.node.kind === "nullable" || current.node.kind === "default") {
-    if (wrappers.has(current)) return { kind: "leaf" };
-    wrappers.add(current);
-    current = runtimeInfoOf(current.node.inner as VvEntryT);
+  try { return compare(); }
+  finally {
+    targets.delete(target);
+    if (!targets.size) current.delete(source);
   }
-  return current.node.kind === "lazy" ? runtimeInfoOf(current.node.get()).node : current.node;
 }
 
-function proofIdentities(info: RuntimeSchemaInfo): ReadonlySet<symbol | object> {
-  const proofs: Set<symbol | object> = new Set<symbol | object>();
-  let current: RuntimeSchemaInfo = info;
-  const seen: Set<RuntimeSchemaInfo> = new Set<RuntimeSchemaInfo>();
-  while (current.node.kind === "refine" && !seen.has(current)) {
-    seen.add(current);
-    proofs.add(current.node.proofIdentity);
-    current = runtimeInfoOf(current.node.inner as VvEntryT);
+function refinements(info: Info) {
+  const proofs = new Set<symbol | object>(), seen = new Set<Info>();
+  while (info.node.kind === "refine" && !seen.has(info)) {
+    seen.add(info);
+    proofs.add(info.node.proofIdentity);
+    info = inner(info.node);
   }
-  return proofs;
+  return { base: info, proofs };
 }
 
-function stripRefinementLayers(info: RuntimeSchemaInfo): RuntimeSchemaInfo {
-  let current: RuntimeSchemaInfo = info;
-  const seen: Set<RuntimeSchemaInfo> = new Set<RuntimeSchemaInfo>();
-  while (current.node.kind === "refine" && !seen.has(current)) {
-    seen.add(current);
-    current = runtimeInfoOf(current.node.inner as VvEntryT);
+function baseNode(info: Info): Node {
+  const seen = new Set<Info>();
+  while (isWrapper(info.node)) {
+    if (seen.has(info)) return { kind: "leaf" };
+    seen.add(info);
+    info = inner(info.node);
   }
-  return current;
+  return info.node.kind === "lazy" ? runtimeInfoOf(info.node.get()).node : info.node;
 }
 
-function targetAllowsMissing(info: RuntimeSchemaInfo): boolean {
-  let current: RuntimeSchemaInfo = info;
-  while (current.node.kind === "optional" || current.node.kind === "refine") {
-    if (current.node.kind === "optional") return true;
-    current = runtimeInfoOf(current.node.inner as VvEntryT);
-  }
-  return false;
+function isWrapper(node: Node): node is Node & { kind: "refine" | "optional" | "nullable" | "default" } {
+  return node.kind === "refine" || node.kind === "optional" || node.kind === "nullable" || node.kind === "default";
 }
 
-function sourceHasRequiredProofs(source: RuntimeSchemaInfo, target: RuntimeSchemaInfo): boolean {
-  const earned: ReadonlySet<symbol | object> = proofIdentities(source);
-  for (const required of proofIdentities(target)) if (!earned.has(required)) return false;
-  return true;
+function allowsMissing(info: Info): boolean {
+  while (info.node.kind === "refine") info = inner(info.node);
+  return info.node.kind === "optional";
 }
 
-function exactBounds(left: { readonly min: number; readonly max: number }, right: { readonly min: number; readonly max: number }): boolean {
-  return left.min === right.min && left.max === right.max;
-}
-
-function sameArrayPolicy(source: Extract<RuntimeSchemaNode, { kind: "array" }>, target: Extract<RuntimeSchemaNode, { kind: "array" }>): boolean {
-  if (source.policy[0] !== target.policy[0]) return false;
-  return Object.is(source.selectorIdentity, target.selectorIdentity);
-}
-
-function schemaCanOutput(info: RuntimeSchemaInfo, value: unknown, seen: Set<RuntimeSchemaInfo> = new Set()): boolean {
+function schemaCanOutput(info: Info, value: unknown, seen = new Set<Info>()): boolean {
   if (seen.has(info)) return true;
   seen.add(info);
   const node = info.node;
-  if (node.kind === "refine" || node.kind === "optional" || node.kind === "nullable" || node.kind === "default") {
-    if (node.kind === "optional" && value === undefined) return true;
-    if (node.kind === "nullable" && value === null) return true;
-    return schemaCanOutput(runtimeInfoOf(node.inner as VvEntryT), value, seen);
-  }
-  if (node.kind === "lazy") return schemaCanOutput(runtimeInfoOf(node.get()), value, seen);
-  if (node.kind === "enum") return node.values.includes(value);
-  if (node.kind === "union") return node.members.some((member: VvEntryT) => schemaCanOutput(runtimeInfoOf(member), value, new Set(seen)));
-  if (node.kind === "factory") return true;
-  if (node.kind === "object") return typeof value === "object" && value !== null && !Array.isArray(value) && !(value instanceof JsonMap);
-  if (node.kind === "array") return Array.isArray(value);
-  if (node.kind === "map") return value instanceof JsonMap;
-  return false;
-}
-
-function contractsCompatible(source: RuntimeSchemaInfo, target: RuntimeSchemaInfo, current: ComparisonState): boolean {
-  if (!sourceHasRequiredProofs(source, target)) return false;
-  const sourceBase: RuntimeSchemaInfo = stripRefinementLayers(source);
-  const targetBase: RuntimeSchemaInfo = stripRefinementLayers(target);
-  if (sourceBase !== source || targetBase !== target) return contractsCompatible(sourceBase, targetBase, current);
-  if (pairAlreadyActive(source, target, current)) return true;
-  enterPair(source, target, current);
-  try {
-    const sourceNode: RuntimeSchemaNode = source.node;
-    const targetNode: RuntimeSchemaNode = target.node;
-
-    if (sourceNode.kind === "augmented") return contractsCompatible(stripRefinementLayers(sourceNode.inner), target, current);
-    if (targetNode.kind === "augmented") return false;
-    if (sourceNode.kind === "exposed") return targetNode.kind === "exposed" && contractsCompatible(runtimeInfoOf(sourceNode.inner as VvEntryT), runtimeInfoOf(targetNode.inner as VvEntryT), current);
-    if (targetNode.kind === "exposed") return false;
-    if (sourceNode.kind === "lazy") return contractsCompatible(runtimeInfoOf(sourceNode.get()), target, current);
-    if (targetNode.kind === "lazy") return contractsCompatible(source, runtimeInfoOf(targetNode.get()), current);
-
-    if (sourceNode.kind === "optional") {
-      if (targetNode.kind === "optional") return contractsCompatible(runtimeInfoOf(sourceNode.inner as VvEntryT), runtimeInfoOf(targetNode.inner as VvEntryT), current);
-      return false;
-    }
-    if (targetNode.kind === "optional") return contractsCompatible(source, runtimeInfoOf(targetNode.inner as VvEntryT), current);
-    if (sourceNode.kind === "nullable") {
-      if (targetNode.kind === "nullable") return contractsCompatible(runtimeInfoOf(sourceNode.inner as VvEntryT), runtimeInfoOf(targetNode.inner as VvEntryT), current);
-      return false;
-    }
-    if (targetNode.kind === "nullable") return contractsCompatible(source, runtimeInfoOf(targetNode.inner as VvEntryT), current);
-    if (sourceNode.kind === "default") return contractsCompatible(runtimeInfoOf(sourceNode.inner as VvEntryT), target, current);
-    if (targetNode.kind === "default") return contractsCompatible(source, runtimeInfoOf(targetNode.inner as VvEntryT), current);
-
-    if (sourceNode.kind === "union") {
-      return sourceNode.members.every((member: VvEntryT) =>
-        targetNode.kind === "union"
-          ? targetNode.members.some((candidate: VvEntryT) => contractsCompatible(runtimeInfoOf(member), runtimeInfoOf(candidate), current))
-          : contractsCompatible(runtimeInfoOf(member), target, current));
-    }
-    if (targetNode.kind === "union") return targetNode.members.some((candidate: VvEntryT) => contractsCompatible(source, runtimeInfoOf(candidate), current));
-
-    if (sourceNode.kind !== targetNode.kind) return false;
-    if (sourceNode.kind === "enum" && targetNode.kind === "enum") return sourceNode.values.every((value: unknown) => targetNode.values.includes(value));
-    if (sourceNode.kind === "factory" && targetNode.kind === "factory") return sourceNode.factory === targetNode.factory;
-    if (sourceNode.kind === "object" && targetNode.kind === "object") {
-      for (const [key, targetEntry] of Object.entries(targetNode.shape)) {
-        const sourceEntry: VvEntryT | undefined = sourceNode.shape[key];
-        if (sourceEntry === undefined) {
-          if (!targetAllowsMissing(runtimeInfoOf(targetEntry))) return false;
-          continue;
-        }
-        if (!targetAllowsMissing(runtimeInfoOf(targetEntry)) && targetAllowsMissing(runtimeInfoOf(sourceEntry))) return false;
-        if (!contractsCompatible(runtimeInfoOf(sourceEntry), runtimeInfoOf(targetEntry), current)) return false;
-      }
-      return true;
-    }
-    if (sourceNode.kind === "array" && targetNode.kind === "array") {
-      return exactBounds(sourceNode.bounds, targetNode.bounds)
-        && sameArrayPolicy(sourceNode, targetNode)
-        && contractsCompatible(runtimeInfoOf(sourceNode.item), runtimeInfoOf(targetNode.item), current);
-    }
-    if (sourceNode.kind === "map" && targetNode.kind === "map") {
-      return exactBounds(sourceNode.bounds, targetNode.bounds)
-        && contractsCompatible(runtimeInfoOf(sourceNode.key), runtimeInfoOf(targetNode.key), current)
-        && contractsCompatible(runtimeInfoOf(sourceNode.value), runtimeInfoOf(targetNode.value), current);
-    }
-    return sourceNode.kind === "leaf" && targetNode.kind === "leaf" && source === target;
-  } finally {
-    leavePair(source, target, current);
+  if (isWrapper(node)) return (node.kind === "optional" && value === undefined)
+    || (node.kind === "nullable" && value === null) || schemaCanOutput(inner(node), value, seen);
+  switch (node.kind) {
+    case "lazy": return schemaCanOutput(runtimeInfoOf(node.get()), value, seen);
+    case "enum": return node.values.includes(value);
+    case "union": return node.members.some(member => schemaCanOutput(runtimeInfoOf(member), value, new Set(seen)));
+    case "factory": return true;
+    case "object": return isRecord(value);
+    case "array": return Array.isArray(value);
+    case "map": return value instanceof JsonMap;
+    default: return false;
   }
 }
 
-function selectedSourceForUnion(source: Extract<RuntimeSchemaNode, { kind: "union" }>, value: unknown): readonly RuntimeSchemaInfo[] {
-  if (typeof value === "object" && value !== null) {
-    const evidence: RuntimeSchemaInfo | undefined = outputEvidenceOf(value);
-    if (evidence) {
-      const represented: boolean = source.members.some((member: VvEntryT) => contractsCompatible(runtimeInfoOf(member), evidence, state()));
-      if (represented) return [evidence];
-    }
-  }
-  const candidates: RuntimeSchemaInfo[] = source.members
-    .map((member: VvEntryT) => runtimeInfoOf(member))
-    .filter((memberInfo: RuntimeSchemaInfo) => schemaCanOutput(memberInfo, value));
-  return candidates;
+function selectedSourceForUnion(node: Extract<Node, { kind: "union" }>, value: unknown): readonly Info[] {
+  const evidence = evidenceOf(value);
+  if (evidence && node.members.some(member => contractsCompatible(runtimeInfoOf(member), evidence, state()))) return [evidence];
+  return node.members.map(member => runtimeInfoOf(member)).filter(info => schemaCanOutput(info, value));
 }
 
-function valueMatches(source: RuntimeSchemaInfo, target: RuntimeSchemaInfo, value: unknown, current: ComparisonState): boolean {
-  if (source.node.kind === "union") {
-    const candidates: readonly RuntimeSchemaInfo[] = selectedSourceForUnion(source.node, value);
-    return candidates.length > 0 && candidates.every((candidate: RuntimeSchemaInfo) => valueMatches(candidate, target, value, current));
-  }
-  if (!sourceHasRequiredProofs(source, target)) return false;
-  const sourceBase: RuntimeSchemaInfo = stripRefinementLayers(source);
-  const targetBase: RuntimeSchemaInfo = stripRefinementLayers(target);
-  if (sourceBase !== source || targetBase !== target) return valueMatches(sourceBase, targetBase, value, current);
-  const sourceNode = source.node;
-  const targetNode = target.node;
+function contractsCompatible(source: Info, target: Info, current: State): boolean {
+  return compare(source, target, current);
+}
+function valueMatches(source: Info, target: Info, value: unknown, current: State): boolean {
+  return compare(source, target, current, { value });
+}
 
-  if (sourceNode.kind === "augmented") return valueMatches(stripRefinementLayers(sourceNode.inner), target, value, current);
-  if (targetNode.kind === "augmented") return false;
-  if (sourceNode.kind === "exposed") {
-    return targetNode.kind === "exposed"
-      && JsonExposed.isJsonExposed(value)
-      && valueMatches(runtimeInfoOf(sourceNode.inner as VvEntryT), runtimeInfoOf(targetNode.inner as VvEntryT), value, current);
+// Absence of check means compare contracts; { value: undefined } checks an actual value.
+function compare(source: Info, target: Info, current: State, check?: ValueCheck): boolean {
+  if (check && source.node.kind === "union") {
+    const candidates = selectedSourceForUnion(source.node, check.value);
+    return candidates.length > 0 && candidates.every(candidate => compare(candidate, target, current, check));
   }
-  if (targetNode.kind === "exposed") return false;
-  if (sourceNode.kind === "lazy") return valueMatches(runtimeInfoOf(sourceNode.get()), target, value, current);
-  if (targetNode.kind === "lazy") return valueMatches(source, runtimeInfoOf(targetNode.get()), value, current);
+  const s = refinements(source), t = refinements(target);
+  for (const proof of t.proofs) if (!s.proofs.has(proof)) return false;
+  if (s.base !== source || t.base !== target) return compare(s.base, t.base, current, check);
+  const visit = () => compareNodes(source, target, current, check);
+  return check ? visit() : withPair(source, target, current, visit);
+}
 
-  if (sourceNode.kind === "optional") {
-    if (value === undefined) return targetNode.kind === "optional";
-    return valueMatches(runtimeInfoOf(sourceNode.inner as VvEntryT), targetNode.kind === "optional" ? runtimeInfoOf(targetNode.inner as VvEntryT) : target, value, current);
-  }
-  if (targetNode.kind === "optional") {
-    if (value === undefined) return true;
-    return valueMatches(source, runtimeInfoOf(targetNode.inner as VvEntryT), value, current);
-  }
-  if (sourceNode.kind === "nullable") {
-    if (value === null) return targetNode.kind === "nullable";
-    return valueMatches(runtimeInfoOf(sourceNode.inner as VvEntryT), targetNode.kind === "nullable" ? runtimeInfoOf(targetNode.inner as VvEntryT) : target, value, current);
-  }
-  if (targetNode.kind === "nullable") {
-    if (value === null) return true;
-    return valueMatches(source, runtimeInfoOf(targetNode.inner as VvEntryT), value, current);
-  }
-  if (sourceNode.kind === "default") return valueMatches(runtimeInfoOf(sourceNode.inner as VvEntryT), target, value, current);
-  if (targetNode.kind === "default") return valueMatches(source, runtimeInfoOf(targetNode.inner as VvEntryT), value, current);
-
-  if (targetNode.kind === "union") return targetNode.members.some((candidate: VvEntryT) => valueMatches(source, runtimeInfoOf(candidate), value, current));
-
-  if (sourceNode.kind !== targetNode.kind) return false;
-  if (sourceNode.kind === "enum" && targetNode.kind === "enum") return sourceNode.values.includes(value) && targetNode.values.includes(value);
-  if (sourceNode.kind === "factory" && targetNode.kind === "factory") {
-    if (sourceNode.factory !== targetNode.factory) return false;
-    if (typeof value !== "object" || value === null) return true;
-    return ValidatedValue.isValidatedValue(value) || CandidateValue.isCandidateValue(value);
-  }
-  if (sourceNode.kind === "object" && targetNode.kind === "object") {
-    if (typeof value !== "object" || value === null || Array.isArray(value) || value instanceof JsonMap || !Object.isFrozen(value)) return false;
-    const descriptorEvidence: RuntimeSchemaInfo | undefined = outputEvidenceOf(value);
-    if (!descriptorEvidence) return false;
-    if (pairAlreadyActive(source, target, current)) return true;
-    enterPair(source, target, current);
-    try {
-      for (const [key, targetEntry] of Object.entries(targetNode.shape)) {
-        const descriptor: PropertyDescriptor | undefined = Object.getOwnPropertyDescriptor(value, key);
-        if (!descriptor) {
-          if (targetAllowsMissing(runtimeInfoOf(targetEntry))) continue;
-          return false;
-        }
-        if (!("value" in descriptor)) return false;
-        const sourceEntry: VvEntryT | undefined = sourceNode.shape[key];
-        const actualChildEvidence: RuntimeSchemaInfo | undefined = typeof descriptor.value === "object" && descriptor.value !== null
-          ? outputEvidenceOf(descriptor.value)
-          : undefined;
-        if (sourceEntry === undefined) {
-          if (!actualChildEvidence || !valueMatches(actualChildEvidence, runtimeInfoOf(targetEntry), descriptor.value, current)) return false;
-          continue;
-        }
-        const declaredSource: RuntimeSchemaInfo = runtimeInfoOf(sourceEntry);
-        if (actualChildEvidence && !valueMatches(actualChildEvidence, declaredSource, descriptor.value, current)) return false;
-        const actualSource: RuntimeSchemaInfo = actualChildEvidence ?? declaredSource;
-        if (!valueMatches(actualSource, runtimeInfoOf(targetEntry), descriptor.value, current)) return false;
-      }
-      return true;
-    } finally {
-      leavePair(source, target, current);
+function compareNodes(source: Info, target: Info, current: State, check?: ValueCheck): boolean {
+  const s = source.node, t = target.node, value = check?.value;
+  const match = (a: Info, b: Info) => compare(a, b, current, check);
+  const contract = (a: VvEntryT, b: VvEntryT) => contractsCompatible(runtimeInfoOf(a), runtimeInfoOf(b), current);
+  if (s.kind === "augmented") return match(refinements(s.inner).base, target);
+  if (t.kind === "augmented") return false;
+  if (s.kind === "exposed") return t.kind === "exposed" && (!check || JsonExposed.isJsonExposed(value)) && match(inner(s), inner(t));
+  if (t.kind === "exposed") return false;
+  if (s.kind === "lazy") return match(runtimeInfoOf(s.get()), target);
+  if (t.kind === "lazy") return match(source, runtimeInfoOf(t.get()));
+  for (const kind of ["optional", "nullable"] as const) {
+    const absent = kind === "optional" ? undefined : null;
+    if (s.kind === kind) {
+      if (check && value === absent) return t.kind === kind;
+      if (t.kind === kind) return match(inner(s), inner(t));
+      return !!check && match(inner(s), target);
     }
+    if (t.kind === kind) return (!!check && value === absent) || match(source, inner(t));
   }
-  if (sourceNode.kind === "array" && targetNode.kind === "array") {
-    if (!Array.isArray(value) || !Object.isFrozen(value) || !exactBounds(sourceNode.bounds, targetNode.bounds) || !sameArrayPolicy(sourceNode, targetNode)) return false;
-    if (!contractsCompatible(runtimeInfoOf(sourceNode.item), runtimeInfoOf(targetNode.item), current)) return false;
-    for (const entry of value) {
-      const declaredInfo: RuntimeSchemaInfo = runtimeInfoOf(sourceNode.item);
-      const actualEvidence: RuntimeSchemaInfo | undefined = typeof entry === "object" && entry !== null ? outputEvidenceOf(entry) : undefined;
-      if (actualEvidence && !valueMatches(actualEvidence, declaredInfo, entry, current)) return false;
-      const actualInfo: RuntimeSchemaInfo = actualEvidence ?? declaredInfo;
-      if (!valueMatches(actualInfo, runtimeInfoOf(targetNode.item), entry, current)) return false;
+  if (s.kind === "default") return match(inner(s), target);
+  if (t.kind === "default") return match(source, inner(t));
+  if (s.kind === "union") return s.members.every(member => t.kind === "union"
+    ? t.members.some(candidate => contract(member, candidate)) : match(runtimeInfoOf(member), target));
+  if (t.kind === "union") return t.members.some(candidate => match(source, runtimeInfoOf(candidate)));
+  if (s.kind === "enum" && t.kind === "enum") return check
+    ? s.values.includes(value) && t.values.includes(value) : s.values.every(v => t.values.includes(v));
+  if (s.kind === "factory" && t.kind === "factory") return s.factory === t.factory
+    && (!check || !isObject(value) || ValidatedValue.isValidatedValue(value) || CandidateValue.isCandidateValue(value));
+  if (s.kind === "object" && t.kind === "object") {
+    if (check && (!isRecord(value) || !Object.isFrozen(value) || !evidenceOf(value))) return false;
+    const fields = () => Object.entries(t.shape).every(([key, entry]) => {
+      const to = runtimeInfoOf(entry), from = s.shape[key];
+      if (!check) return from === undefined ? allowsMissing(to)
+        : (allowsMissing(to) || !allowsMissing(runtimeInfoOf(from))) && contract(from, entry);
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      return descriptor ? "value" in descriptor && childMatches(from, to, descriptor.value, current) : allowsMissing(to);
+    });
+    return check ? withPair(source, target, current, fields) : fields();
+  }
+  if (s.kind === "array" && t.kind === "array") {
+    if (check && (!Array.isArray(value) || !Object.isFrozen(value))) return false;
+    if (!exactBounds(s.bounds, t.bounds) || s.policy[0] !== t.policy[0] || !Object.is(s.selectorIdentity, t.selectorIdentity)
+      || !contract(s.item, t.item)) return false;
+    if (check && Array.isArray(value)) for (const entry of value) {
+      if (!childMatches(s.item, runtimeInfoOf(t.item), entry, current)) return false;
     }
     return true;
   }
-  if (sourceNode.kind === "map" && targetNode.kind === "map") {
-    if (!(value instanceof JsonMap) || !Object.isFrozen(value) || !exactBounds(sourceNode.bounds, targetNode.bounds)) return false;
-    if (!contractsCompatible(runtimeInfoOf(sourceNode.key), runtimeInfoOf(targetNode.key), current)
-      || !contractsCompatible(runtimeInfoOf(sourceNode.value), runtimeInfoOf(targetNode.value), current)) return false;
-    for (const [key, entry] of value) {
-      if (!valueMatches(runtimeInfoOf(sourceNode.key), runtimeInfoOf(targetNode.key), key, current)) return false;
-      const declaredInfo: RuntimeSchemaInfo = runtimeInfoOf(sourceNode.value);
-      const actualEvidence: RuntimeSchemaInfo | undefined = typeof entry === "object" && entry !== null ? outputEvidenceOf(entry) : undefined;
-      if (actualEvidence && !valueMatches(actualEvidence, declaredInfo, entry, current)) return false;
-      const actualInfo: RuntimeSchemaInfo = actualEvidence ?? declaredInfo;
-      if (!valueMatches(actualInfo, runtimeInfoOf(targetNode.value), entry, current)) return false;
+  if (s.kind === "map" && t.kind === "map") {
+    if (check && (!(value instanceof JsonMap) || !Object.isFrozen(value))) return false;
+    if (!exactBounds(s.bounds, t.bounds) || !contract(s.key, t.key) || !contract(s.value, t.value)) return false;
+    if (check && value instanceof JsonMap) for (const [key, entry] of value) {
+      if (!valueMatches(runtimeInfoOf(s.key), runtimeInfoOf(t.key), key, current)
+        || !childMatches(s.value, runtimeInfoOf(t.value), entry, current)) return false;
     }
     return true;
   }
-  return sourceNode.kind === "leaf" && targetNode.kind === "leaf" && source === target;
+  return s.kind === "leaf" && t.kind === "leaf" && source === target;
 }
 
-export function isCompatibleOutput(value: unknown, target: RuntimeSchemaInfo): boolean {
-  if (typeof value !== "object" || value === null) return false;
-  const source: RuntimeSchemaInfo | undefined = outputEvidenceOf(value);
-  if (!source) return false;
-  if (Array.isArray(value) || value instanceof JsonMap) return false;
-  const targetNode: RuntimeSchemaNode = baseNode(target);
-  if (targetNode.kind !== "object") return false;
-  return valueMatches(source, target, value, state());
+function exactBounds(a: { readonly min: number; readonly max: number }, b: { readonly min: number; readonly max: number }): boolean {
+  return a.min === b.min && a.max === b.max;
+}
+
+function childMatches(declared: VvEntryT | undefined, target: Info, value: unknown, current: State): boolean {
+  const actual = evidenceOf(value);
+  if (declared === undefined) return !!actual && valueMatches(actual, target, value, current);
+  const from = runtimeInfoOf(declared);
+  return (!actual || valueMatches(actual, from, value, current)) && valueMatches(actual ?? from, target, value, current);
+}
+
+export function isCompatibleOutput(value: unknown, target: Info): boolean {
+  if (!isObject(value)) return false;
+  const source = evidenceOf(value);
+  return !!source && isRecord(value) && baseNode(target).kind === "object" && valueMatches(source, target, value, state());
 }
 
 function augmentationMatchesPath(path: readonly string[], target: string): boolean {
-  const absolute: boolean = target.startsWith(".");
-  const parts: readonly string[] = target === "." ? [] : (absolute ? target.slice(1) : target).split(".");
-  if (path.length < parts.length || (absolute && path.length !== parts.length)) return false;
-  const offset: number = path.length - parts.length;
-  return parts.every((part: string, index: number) => path[offset + index] === part);
+  const absolute = target.startsWith(".");
+  const parts = target === "." ? [] : (absolute ? target.slice(1) : target).split(".");
+  const offset = path.length - parts.length;
+  return offset >= 0 && (!absolute || offset === 0) && parts.every((part, i) => path[offset + i] === part);
 }
 
-function augmentationFieldsAt(path: readonly string[], rules: readonly RuntimeAugmentationRule[]): Readonly<Record<string, VvEntryT>> | undefined {
-  const fields: Record<string, VvEntryT> = {};
-  let matched = false;
-  for (const rule of rules) {
-    if (rule.targets.some((target: string) => augmentationMatchesPath(path, target))) {
-      Object.assign(fields, rule.fields);
-      matched = true;
-    }
+function augmentationFieldsAt(path: readonly string[], rules: readonly RuntimeAugmentationRule[]) {
+  let fields: Record<string, VvEntryT> | undefined;
+  for (const rule of rules) if (rule.targets.some(target => augmentationMatchesPath(path, target))) {
+    Object.assign(fields ??= {}, rule.fields);
   }
-  return matched ? fields : undefined;
+  return fields;
 }
 
-function augmentedNodeMatches(
-  info: RuntimeSchemaInfo,
-  value: unknown,
-  fieldPath: readonly string[],
-  rules: readonly RuntimeAugmentationRule[],
-  active: Set<string>
-): boolean {
-  if (typeof value !== "object" || value === null) return true;
-  const activeKey: string = `${fieldPath.join("\u0000")}\u0002${String(info.node.kind)}`;
-  if (active.has(activeKey)) return true;
-  active.add(activeKey);
+function augmentedNodeMatches(info: Info, value: unknown, path: readonly string[], rules: readonly RuntimeAugmentationRule[], active: Set<string>): boolean {
+  if (!isObject(value)) return true;
+  const node = info.node, key = `${path.join("\u0000")}\u0002${node.kind}`;
+  if (active.has(key)) return true;
+  active.add(key);
+  const visit = (child: Info, entry: unknown, childPath = path) => augmentedNodeMatches(child, entry, childPath, rules, active);
   try {
-    const node: RuntimeSchemaNode = info.node;
-    if (node.kind === "refine" || node.kind === "optional" || node.kind === "nullable" || node.kind === "default") {
-      if (node.kind === "optional" && value === undefined) return true;
-      if (node.kind === "nullable" && value === null) return true;
-      return augmentedNodeMatches(runtimeInfoOf(node.inner as VvEntryT), value, fieldPath, rules, active);
-    }
-    if (node.kind === "lazy") return augmentedNodeMatches(runtimeInfoOf(node.get()), value, fieldPath, rules, active);
+    if (isWrapper(node)) return visit(inner(node), value);
+    if (node.kind === "lazy") return visit(runtimeInfoOf(node.get()), value);
     if (node.kind === "union") {
-      const evidence: RuntimeSchemaInfo | undefined = typeof value === "object" && value !== null ? outputEvidenceOf(value) : undefined;
-      const augmentedInner: RuntimeSchemaInfo | undefined = evidence?.node.kind === "augmented" ? evidence.node.inner : undefined;
-      const selected: VvEntryT | undefined = augmentedInner
-        ? node.members.find((member: VvEntryT) => contractsCompatible(runtimeInfoOf(member), augmentedInner, state()))
-        : undefined;
-      const candidates: readonly RuntimeSchemaInfo[] = selected
-        ? [runtimeInfoOf(selected)]
-        : selectedSourceForUnion(node, value);
-      return candidates.length > 0 && candidates.every((candidate) => augmentedNodeMatches(candidate, value, fieldPath, rules, active));
+      const evidence = evidenceOf(value);
+      const base = evidence?.node.kind === "augmented" ? evidence.node.inner : undefined;
+      const selected = base && node.members.find(member => contractsCompatible(runtimeInfoOf(member), base, state()));
+      const candidates = selected ? [runtimeInfoOf(selected)] : selectedSourceForUnion(node, value);
+      return candidates.length > 0 && candidates.every(candidate => visit(candidate, value));
     }
-    if (node.kind === "array") {
-      if (!Array.isArray(value)) return true;
-      return value.every((entry) => augmentedNodeMatches(runtimeInfoOf(node.item), entry, fieldPath, rules, active));
-    }
-    if (node.kind === "map") {
-      if (!(value instanceof JsonMap)) return true;
-      return [...value].every(([, entry]) => augmentedNodeMatches(runtimeInfoOf(node.value), entry, fieldPath, rules, active));
-    }
-    if (node.kind !== "object" || Array.isArray(value) || value instanceof JsonMap) return true;
-    const evidence: RuntimeSchemaInfo | undefined = outputEvidenceOf(value);
-    const expectedFields = augmentationFieldsAt(fieldPath, rules);
-    if (expectedFields) {
-      if (!evidence || evidence.node.kind !== "augmented") return false;
-      if (!contractsCompatible(evidence.node.inner, info, state())) return false;
-      for (const [key, expectedSchema] of Object.entries(expectedFields)) {
-        const actualSchema: VvEntryT | undefined = evidence.node.fields[key];
-        const descriptor: PropertyDescriptor | undefined = Object.getOwnPropertyDescriptor(value, key);
-        if (!actualSchema) return false;
-        if (!descriptor && targetAllowsMissing(runtimeInfoOf(expectedSchema))) continue;
-        if (!descriptor || !("value" in descriptor)) return false;
-        if (!contractsCompatible(runtimeInfoOf(actualSchema), runtimeInfoOf(expectedSchema), state())) return false;
-        if (!valueMatches(runtimeInfoOf(actualSchema), runtimeInfoOf(expectedSchema), descriptor.value, state())) return false;
+    if (node.kind === "array") return !Array.isArray(value) || value.every(entry => visit(runtimeInfoOf(node.item), entry));
+    if (node.kind === "map") return !(value instanceof JsonMap) || [...value].every(([, entry]) => visit(runtimeInfoOf(node.value), entry));
+    if (node.kind !== "object" || !isRecord(value)) return true;
+    const evidence = evidenceOf(value);
+    const fields = augmentationFieldsAt(path, rules);
+    if (fields) {
+      if (evidence?.node.kind !== "augmented" || !contractsCompatible(evidence.node.inner, info, state())) return false;
+      const actual = evidence.node.fields;
+      for (const [name, expected] of Object.entries(fields)) {
+        const descriptor = Object.getOwnPropertyDescriptor(value, name), entry = actual[name];
+        if (!entry) return false;
+        const to = runtimeInfoOf(expected);
+        if (!descriptor && allowsMissing(to)) continue;
+        if (!descriptor || !("value" in descriptor) || !contractsCompatible(runtimeInfoOf(entry), to, state())
+          || !valueMatches(runtimeInfoOf(entry), to, descriptor.value, state())) return false;
       }
     }
-    for (const [key, childSchema] of Object.entries(node.shape)) {
-      const descriptor: PropertyDescriptor | undefined = Object.getOwnPropertyDescriptor(value, key);
-      if (!descriptor) continue;
-      if (!("value" in descriptor)) return false;
-      if (!augmentedNodeMatches(runtimeInfoOf(childSchema), descriptor.value, [...fieldPath, key], rules, active)) return false;
-    }
-    return true;
-  } finally {
-    active.delete(activeKey);
-  }
+    return Object.entries(node.shape).every(([name, child]) => {
+      const descriptor = Object.getOwnPropertyDescriptor(value, name);
+      return !descriptor || "value" in descriptor && visit(runtimeInfoOf(child), descriptor.value, [...path, name]);
+    });
+  } finally { active.delete(key); }
 }
 
-export function isCompatibleAugmentedOutput(value: unknown, target: RuntimeSchemaInfo, rules: readonly RuntimeAugmentationRule[]): boolean {
-  if (!isCompatibleOutput(value, target)) return false;
-  return augmentedNodeMatches(target, value, [], rules, new Set<string>());
+export function isCompatibleAugmentedOutput(value: unknown, target: Info, rules: readonly RuntimeAugmentationRule[]): boolean {
+  return isCompatibleOutput(value, target) && augmentedNodeMatches(target, value, [], rules, new Set());
 }
-
