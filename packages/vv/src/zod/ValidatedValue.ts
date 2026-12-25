@@ -56,11 +56,11 @@ export abstract class ValidatedString<D extends DisclosurePolicy<string, unknown
     try {
       return ok(new this(raw));
     } catch (e) {
-      console.error(e instanceof ValidationError ? "Validated string input was rejected." : "Unexpected error while parsing a validated string.");
       if (e instanceof ValidationError)
         return err(e);
 
-      // UNTRUST-ALLOW-UNLOGGED-THROW: Unexpected constructor errors have already been logged with a sanitized classification above; rethrowing preserves the original stack and error for callers.
+      console.error(`Unexpected error while parsing ${this.name}.`);
+      // UNTRUST-ALLOW-UNLOGGED-THROW: Unexpected constructor errors have already been logged with their value type; rethrowing preserves the original stack and error for callers.
       throw e;
     }
   }

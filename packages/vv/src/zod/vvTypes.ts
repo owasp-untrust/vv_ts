@@ -32,8 +32,8 @@ export interface VvObjectSchema<Output, Input = unknown, Shape extends Record<st
   extend<const AddedShape extends Record<string, VvEntryT>>(
     shape: AddedShape
   ): VvObjectSchema<
-    Omit<Output, keyof AddedShape> & { readonly [Key in keyof AddedShape]: OutputOfT<AddedShape[Key]> },
-    Omit<Input, keyof AddedShape> & { [Key in keyof AddedShape]: InputOfT<AddedShape[Key]> },
+    Omit<Output, keyof AddedShape> & MetadataOutput<AddedShape>,
+    Omit<Input, keyof AddedShape> & MetadataInput<AddedShape>,
     Omit<Shape, keyof AddedShape> & AddedShape
   >;
 }
@@ -46,7 +46,7 @@ export interface VvAugmentedSchema<Output, Input, OriginalOutput> extends VvSche
 export type VVInfer<S> = S extends VvSchema<infer O, infer _I, infer _Structure> ? O : never;
 export type InputT<S> = S extends VvSchema<infer _O, infer I, infer _Structure> ? I : never;
 
-declare const INVARIANT_PROOF: unique symbol;
+export const INVARIANT_PROOF: unique symbol = Symbol("@untrust/vv/invariant-proof");
 declare class InvariantProofBrand<Id extends symbol> {
   private readonly invariantProof: Id;
   readonly [INVARIANT_PROOF]: Id;
@@ -62,7 +62,7 @@ export interface InvariantKeyDescriptor<Id extends symbol, Value, Key> {
   readonly selector: (value: Value) => Key;
 }
 
-declare const BUILTIN_CONSTRAINT: unique symbol;
+export const BUILTIN_CONSTRAINT: unique symbol = Symbol("@untrust/vv/builtin-constraint");
 export type BuiltinConstraint<Constraint> = { readonly [BUILTIN_CONSTRAINT]: Constraint };
 export type IsUnion<T, Whole = T> = T extends Whole ? ([Whole] extends [T] ? false : true) : never;
 export type ExactInvariantToken<Id extends symbol> = symbol extends Id ? never : IsUnion<Id> extends true ? never : Id;
@@ -82,7 +82,7 @@ export type MetadataOutput<Fields extends Record<string, VvEntryT>> =
   { readonly [Key in OptionalOutputMetadataKeys<Fields>]?: OutputOfT<Fields[Key]> };
 export type MetadataInput<Fields extends Record<string, VvEntryT>> =
   { [Key in RequiredInputMetadataKeys<Fields>]: InputOfT<Fields[Key]> } &
-  { [Key in OptionalInputMetadataKeys<Fields>]?: Exclude<InputOfT<Fields[Key]>, undefined> };
+  { [Key in OptionalInputMetadataKeys<Fields>]?: InputOfT<Fields[Key]> };
 
 export type PathAugmentationRuleT<Targets extends readonly string[], Fields extends Record<string, VvEntryT>> = {
   readonly targets: Targets;
@@ -96,9 +96,11 @@ export type ExactPathRules<Rules extends readonly PathAugmentationRuleT<readonly
     ? PathAugmentationRuleT<ExactPathTargets<Targets>, Fields>
     : never
 };
-type SplitPath<Path extends string, Parts extends readonly string[] = []> = Path extends `${infer Head}.${infer Tail}`
-  ? SplitPath<Tail, [...Parts, Head]>
-  : [...Parts, Path];
+type SplitPath<Path extends string, Parts extends readonly string[] = []> = Path extends ""
+  ? Parts
+  : Path extends `${infer Head}.${infer Tail}`
+    ? SplitPath<Tail, [...Parts, Head]>
+    : [...Parts, Path];
 type PathParts<Path extends string> = Path extends `.${infer Absolute}` ? SplitPath<Absolute> : SplitPath<Path>;
 type SameParts<Left extends readonly string[], Right extends readonly string[]> = Left extends readonly [infer LH extends string, ...infer LT extends string[]]
   ? Right extends readonly [infer RH extends string, ...infer RT extends string[]]
@@ -123,7 +125,7 @@ type FieldsAtPath<Rules, Current extends readonly string[]> = [FieldsUnionAtPath
   ? never
   : UnionToIntersection<FieldsUnionAtPath<Rules, Current>> extends infer Fields extends Record<string, VvEntryT> ? Fields : never;
 type TypeEqual<Left, Right> = (<Value>() => Value extends Left ? 1 : 2) extends (<Value>() => Value extends Right ? 1 : 2) ? true : false;
-type OutputWithoutInvariantProof<Output> = Omit<Output, typeof INVARIANT_PROOF>;
+type OutputWithoutInvariantProof<Output> = Omit<Output, keyof InvariantProof<symbol>>;
 type PathObjectCore<Output, Shape extends Record<string, VvEntryT>, Rules, Current extends readonly string[]> = Output extends object
   ? Omit<Output, keyof Shape> & {
       [Key in keyof Output as Key extends keyof Shape ? Key : never]: Key extends keyof Shape
@@ -155,7 +157,7 @@ type PathArrayOutput<Output, Item, Rules, Current extends readonly string[]> = O
     ? PathSchemaOutput<Item, Rules, Current> extends infer ItemOutput
     ? TypeEqual<Output[number], ItemOutput> extends true
       ? Output
-      : ReadonlyArray<ItemOutput> & Omit<Output, number | typeof BUILTIN_CONSTRAINT> &
+      : ReadonlyArray<ItemOutput> & Omit<Output, number | keyof BuiltinConstraint<unknown>> &
         (Output extends BuiltinConstraint<readonly ["array", infer Bounds, infer Policy]>
           ? BuiltinConstraint<readonly ["array", Bounds, readonly ["augmented", Policy]]>
           : unknown)

@@ -7,6 +7,12 @@ const Item = vv.object({ name: CodingIdentifier, overloads: vv.array(vv.literal(
 function rawItem(name = "Member") { return { name, overloads: [] as "run"[] }; }
 
 describe("path augmentation edge cases", () => {
+  it("J08 applies an absolute root target", () => {
+    const Stored = vv.augment(Item, { targets: ["."], fields: { origin: Origin } });
+    expect(Stored.parse({ ...rawItem(), origin: "scan" })).toMatchObject({ origin: "scan" });
+    expect(Stored.projectOriginal(Stored.parse({ ...rawItem(), origin: "user" }))).toEqual(Item.parse(rawItem()));
+  });
+
   it("J09 augments each object alternative at a terminal union", () => {
     const Domain = vv.object({ member: vv.union([vv.object({ kind: vv.literal("first"), name: CodingIdentifier }), vv.object({ kind: vv.literal("second"), label: CodingIdentifier })]) });
     const Stored = vv.augment(Domain, { targets: [".member"], fields: { origin: Origin } });

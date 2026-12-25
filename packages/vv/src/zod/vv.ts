@@ -10,7 +10,8 @@ import { ValidatedValue, type ValidationError } from "./ValidatedValue.js";
 import { wrap, unwrap, runtimeInfoOf, isValidatedValueFactory, recordOutputEvidence, outputEvidenceOf, type RuntimeSchemaInfo, type RuntimeSchemaNode, type ObjectSchemaApi } from "./vvRuntime.js";
 import { isCompatibleAugmentedOutput, isCompatibleOutput } from "./vvRecognition.js";
 import type { ValidatedValueFactory, ValidatedNumberFactory, ValidatedValueFactoryOutputT, VvSafeParseResultT, VvSchema, VvObjectSchema, VvAugmentedSchema, VVInfer, InputT, InvariantProof, InvariantDescriptor, InvariantKeyDescriptor, BuiltinConstraint, ExactInvariantToken, ConstrainedArrayT, ConstrainedMapT, StructureOf, MetadataOutput, MetadataInput, PathAugmentedOutputT, PathAugmentedInputT, PathAugmentationRuleT, ExactPathTargets, ExactPathRules, VvFactoryT, VvNumberFactoryT, VvEntryT, OutputOfT, InputOfT, FactoryKeyT } from "./vvTypes.js";
-export type { ValidatedValueFactory, ValidatedNumberFactory, ValidatedValueFactoryOutputT, VvSafeParseResultT, VvSchema, VvObjectSchema, VvAugmentedSchema, VVInfer, InputT, InvariantProof, InvariantDescriptor, InvariantKeyDescriptor, BuiltinConstraint } from "./vvTypes.js";
+export type * from "./vvTypes.js";
+export { BUILTIN_CONSTRAINT, INVARIANT_PROOF, VV_SCHEMA_BRAND } from "./vvTypes.js";
 export { isVvZodSchema } from "./vvRuntime.js";
 const invariantPredicates: Map<symbol, (value: unknown) => boolean> = new Map();
 const invariantKeySelectors: Map<symbol, (value: unknown) => unknown> = new Map();
@@ -96,6 +97,12 @@ interface AugmentationRule {
   readonly fields: Readonly<Record<string, VvEntryT>>;
 }
 
+interface ActiveAugmentationRule {
+  readonly requiredTargets: readonly AugmentationPath[];
+  readonly optionalTargets: readonly AugmentationPath[];
+  readonly fields: Readonly<Record<string, VvEntryT>>;
+}
+
 interface AugmentationContext {
   readonly rules: readonly AugmentationRule[];
   readonly metadataByInput: Map<object, Map<string, Record<string, unknown>>>;
@@ -105,18 +112,73 @@ function pathKey(path: readonly (string | number)[]): string {
   return path.map((part: string | number) => `${typeof part}:${String(part)}`).join("/");
 }
 
-function matchingRules(fieldPath: readonly string[], context: AugmentationContext): readonly AugmentationRule[] {
-  return context.rules.filter((rule: AugmentationRule) => rule.targets.some((target: string) => {
-    const anchored = target.startsWith(".");
-    const segments = (anchored ? target.slice(1) : target).split(".");
-    if (fieldPath.length < segments.length) return false;
-    if (anchored && fieldPath.length !== segments.length) return false;
-    const offset = fieldPath.length - segments.length;
-    return segments.every((segment: string, index: number) => fieldPath[offset + index] === segment);
+interface AugmentationPath {
+  readonly absolute: boolean;
+  readonly segments: readonly string[];
+}
+
+function augmentationPathSegments(target: string): AugmentationPath {
+  if (target === ".") return { absolute: true, segments: [] };
+  const absolute: boolean = target.startsWith(".");
+  return { absolute, segments: (absolute ? target.slice(1) : target).split(".") };
+}
+
+function pathMatches(fieldPath: readonly string[], target: AugmentationPath): boolean {
+  if (fieldPath.length < target.segments.length) return false;
+  if (target.absolute && fieldPath.length !== target.segments.length) return false;
+  const offset: number = fieldPath.length - target.segments.length;
+  return target.segments.every((segment: string, index: number) => fieldPath[offset + index] === segment);
+}
+
+function rootActiveRules(rules: readonly AugmentationRule[]): readonly ActiveAugmentationRule[] {
+  return rules.map((rule) => ({
+    requiredTargets: rule.targets.map(augmentationPathSegments),
+    optionalTargets: [],
+    fields: rule.fields,
   }));
 }
 
-function metadataFields(rules: readonly AugmentationRule[]): Record<string, VvEntryT> {
+function rulesForChild(rules: readonly ActiveAugmentationRule[], childKey: string): readonly ActiveAugmentationRule[] {
+  const childRules: ActiveAugmentationRule[] = [];
+  for (const rule of rules) {
+    const requiredTargets: AugmentationPath[] = [];
+    const optionalTargets: AugmentationPath[] = [];
+    for (const path of rule.requiredTargets) {
+      if (path.absolute) {
+        if (path.segments[0] === childKey) {
+          requiredTargets.push({ absolute: true, segments: path.segments.slice(1) });
+        }
+      } else {
+        optionalTargets.push(path);
+        if (path.segments[0] === childKey) {
+          optionalTargets.push({ absolute: true, segments: path.segments.slice(1) });
+        }
+      }
+    }
+    for (const path of rule.optionalTargets) {
+      if (path.absolute) {
+        if (path.segments[0] === childKey) {
+          optionalTargets.push({ absolute: true, segments: path.segments.slice(1) });
+        }
+      } else {
+        optionalTargets.push(path);
+        if (path.segments[0] === childKey) {
+          optionalTargets.push({ absolute: true, segments: path.segments.slice(1) });
+        }
+      }
+    }
+    if (requiredTargets.length > 0 || optionalTargets.length > 0) childRules.push({ requiredTargets, optionalTargets, fields: rule.fields });
+  }
+  return childRules;
+}
+
+function matchingRules(fieldPath: readonly string[], rules: readonly ActiveAugmentationRule[]): readonly ActiveAugmentationRule[] {
+  return rules.filter((rule: ActiveAugmentationRule) => [...rule.requiredTargets, ...rule.optionalTargets].some((path: AugmentationPath) => {
+    return path.absolute ? path.segments.length === 0 : pathMatches(fieldPath, path);
+  }));
+}
+
+function metadataFields(rules: readonly Pick<AugmentationRule, "fields">[]): Record<string, VvEntryT> {
   const fields: Record<string, VvEntryT> = {};
   for (const rule of rules) Object.assign(fields, rule.fields);
   return fields;
@@ -157,14 +219,15 @@ function buildOriginalView(
   schema: VvEntryT,
   context: AugmentationContext,
   parsePath: readonly (string | number)[],
-  fieldPath: readonly string[]
+  fieldPath: readonly string[],
+  activeRules: readonly ActiveAugmentationRule[] = rootActiveRules(context.rules)
 ): z.ZodType {
   const info: RuntimeSchemaInfo = runtimeInfoOf(schema);
   const node: RuntimeSchemaNode = info.node;
   if (node.kind === "object") {
     const shape: Record<string, z.ZodType> = {};
     for (const [key, child] of Object.entries(node.shape)) {
-      shape[key] = buildOriginalView(child, context, [...parsePath, key], [...fieldPath, key]);
+      shape[key] = buildOriginalView(child, context, [...parsePath, key], [...fieldPath, key], rulesForChild(activeRules, key));
     }
     const objectParser: z.ZodType = z.object(shape).strict().transform((value: unknown): unknown => {
       const protectedValue: unknown = protectParsedOutput(value);
@@ -173,7 +236,7 @@ function buildOriginalView(
     });
     return z.preprocess((input: unknown): unknown => {
       if (typeof input !== "object" || input === null || Array.isArray(input)) return input;
-      const targets: readonly AugmentationRule[] = matchingRules(fieldPath, context);
+      const targets: readonly ActiveAugmentationRule[] = matchingRules(fieldPath, activeRules);
       if (targets.length === 0) return input;
       const fields: Record<string, VvEntryT> = metadataFields(targets);
       const metadata: Record<string, unknown> = {};
@@ -186,7 +249,7 @@ function buildOriginalView(
     }, objectParser);
   }
   if (node.kind === "array") {
-    const item: z.ZodType = buildOriginalView(node.item, context, [...parsePath, 0], fieldPath);
+    const item: z.ZodType = buildOriginalView(node.item, context, [...parsePath, 0], fieldPath, activeRules);
     const build: (element: z.ZodType, bounds: ArrayBoundsT, ...policy: DuplicatePolicyT<unknown>) => z.ZodType = vvArray as (element: z.ZodType, bounds: ArrayBoundsT, ...policy: DuplicatePolicyT<unknown>) => z.ZodType;
     return build(item, node.bounds, ...parserPolicy(node.policy)).transform((value: unknown): unknown => {
       const protectedValue: unknown = protectParsedOutput(value);
@@ -195,7 +258,7 @@ function buildOriginalView(
     });
   }
   if (node.kind === "map") {
-    const value: z.ZodType = buildOriginalView(node.value, context, [...parsePath, "*"], fieldPath);
+    const value: z.ZodType = buildOriginalView(node.value, context, [...parsePath, "*"], fieldPath, activeRules);
     const key: z.ZodType = entrySchema(node.key);
     const parser: z.ZodType = ZodAdapter.recordMap(key as z.ZodType<JsonMapKey>, value, node.bounds);
     return parser.transform((result: unknown): unknown => {
@@ -206,19 +269,19 @@ function buildOriginalView(
   if (node.kind === "union") {
     const branches: z.ZodType[] = node.members.map((member: VvEntryT) => {
       const local: AugmentationContext = { rules: context.rules, metadataByInput: new Map() };
-      return buildOriginalView(member, local, parsePath, fieldPath).transform((value: unknown): unknown => {
+      return buildOriginalView(member, local, parsePath, fieldPath, activeRules).transform((value: unknown): unknown => {
         commitMetadata(local, context);
         return value;
       });
     });
     return z.union(branches as [z.ZodType, z.ZodType, ...z.ZodType[]]);
   }
-  if (node.kind === "optional") return buildOriginalView(node.inner as VvEntryT, context, parsePath, fieldPath).optional();
-  if (node.kind === "nullable") return buildOriginalView(node.inner as VvEntryT, context, parsePath, fieldPath).nullable();
-  if (node.kind === "default") return buildOriginalView(node.inner as VvEntryT, context, parsePath, fieldPath).prefault(node.defaultValue as never);
+  if (node.kind === "optional") return buildOriginalView(node.inner as VvEntryT, context, parsePath, fieldPath, activeRules).optional();
+  if (node.kind === "nullable") return buildOriginalView(node.inner as VvEntryT, context, parsePath, fieldPath, activeRules).nullable();
+  if (node.kind === "default") return buildOriginalView(node.inner as VvEntryT, context, parsePath, fieldPath, activeRules).prefault(node.defaultValue as never);
   if (node.kind === "refine") {
     const refinedInfo: RuntimeSchemaInfo = info;
-    const inner: z.ZodType = buildOriginalView(node.inner as VvEntryT, context, parsePath, fieldPath);
+    const inner: z.ZodType = buildOriginalView(node.inner as VvEntryT, context, parsePath, fieldPath, activeRules);
     return inner.superRefine((value: unknown, ctx: z.RefinementCtx): void => {
       if (typeof node.proofIdentity === "symbol" && !isSupportedInvariantValue(value)) {
         ctx.addIssue({ code: "custom", message: "Invariant proofs do not support mutable class instances.", input: value });
@@ -231,7 +294,7 @@ function buildOriginalView(
       return protectedValue;
     });
   }
-  if (node.kind === "lazy") return z.lazy(() => buildOriginalView(node.get(), context, parsePath, fieldPath));
+  if (node.kind === "lazy") return z.lazy(() => buildOriginalView(node.get(), context, parsePath, fieldPath, activeRules));
   return entrySchema(schema);
 }
 
@@ -275,7 +338,8 @@ function attachAugmentedOutput(
   context: AugmentationContext,
   ctx: z.RefinementCtx,
   path: readonly (string | number)[],
-  fieldPath: readonly string[] = []
+  fieldPath: readonly string[] = [],
+  activeRules: readonly ActiveAugmentationRule[] = rootActiveRules(context.rules)
 ): AugmentedValueResult {
   const info: RuntimeSchemaInfo = runtimeInfoOf(schema);
   const node: RuntimeSchemaNode = info.node;
@@ -288,7 +352,7 @@ function attachAugmentedOutput(
       const rawDescriptor: PropertyDescriptor | undefined = typeof rawInput === "object" && rawInput !== null
         ? Object.getOwnPropertyDescriptor(rawInput, key)
         : undefined;
-      const child: AugmentedValueResult = attachAugmentedOutput(node.shape[key]!, outputDescriptor.value, rawDescriptor && "value" in rawDescriptor ? rawDescriptor.value : undefined, context, ctx, [...path, key], [...fieldPath, key]);
+      const child: AugmentedValueResult = attachAugmentedOutput(node.shape[key]!, outputDescriptor.value, rawDescriptor && "value" in rawDescriptor ? rawDescriptor.value : undefined, context, ctx, [...path, key], [...fieldPath, key], rulesForChild(activeRules, key));
       if (!child.success) return child;
       if (child.value !== outputDescriptor.value) Object.defineProperty(result, key, { value: child.value, enumerable: true, writable: true, configurable: true });
     }
@@ -297,7 +361,7 @@ function attachAugmentedOutput(
     const rawArray: unknown[] = Array.isArray(rawInput) ? rawInput : [];
     const result: unknown[] = [];
     for (let index = 0; index < value.length; index += 1) {
-      const child: AugmentedValueResult = attachAugmentedOutput(node.item, value[index], rawArray[index], context, ctx, [...path, index], fieldPath);
+      const child: AugmentedValueResult = attachAugmentedOutput(node.item, value[index], rawArray[index], context, ctx, [...path, index], fieldPath, activeRules);
       if (!child.success) return child;
       result.push(child.value);
     }
@@ -309,7 +373,7 @@ function attachAugmentedOutput(
       const rawEntry = typeof rawInput === "object" && rawInput !== null && rawKey !== undefined
         ? Object.getOwnPropertyDescriptor(rawInput, rawKey)?.value
         : undefined;
-      const child: AugmentedValueResult = attachAugmentedOutput(node.value, entry, rawEntry, context, ctx, [...path, rawKey ?? key.exposeUnchecked()], fieldPath);
+      const child: AugmentedValueResult = attachAugmentedOutput(node.value, entry, rawEntry, context, ctx, [...path, rawKey ?? key.exposeUnchecked()], fieldPath, activeRules);
       if (!child.success) return child;
       result.set(key, child.value);
     }
@@ -318,23 +382,23 @@ function attachAugmentedOutput(
     const evidence: RuntimeSchemaInfo | undefined = typeof value === "object" && value !== null ? outputEvidenceOf(value) : undefined;
     const selected: VvEntryT | undefined = evidence ? node.members.find((member: VvEntryT) => schemaProducedEvidence(member, evidence)) : undefined;
     if (selected) {
-      const child: AugmentedValueResult = attachAugmentedOutput(selected, value, rawInput, context, ctx, path, fieldPath);
+      const child: AugmentedValueResult = attachAugmentedOutput(selected, value, rawInput, context, ctx, path, fieldPath, activeRules);
       if (!child.success) return child;
       output = child.value;
     }
   } else if (node.kind === "refine" || node.kind === "optional" || node.kind === "nullable" || node.kind === "default") {
     if (value !== undefined && !(node.kind === "nullable" && value === null)) {
-      const child: AugmentedValueResult = attachAugmentedOutput(node.inner, value, rawInput, context, ctx, path, fieldPath);
+      const child: AugmentedValueResult = attachAugmentedOutput(node.inner, value, rawInput, context, ctx, path, fieldPath, activeRules);
       if (!child.success) return child;
       output = child.value;
     }
   } else if (node.kind === "lazy") {
-    const child: AugmentedValueResult = attachAugmentedOutput(node.get(), value, rawInput, context, ctx, path, fieldPath);
+    const child: AugmentedValueResult = attachAugmentedOutput(node.get(), value, rawInput, context, ctx, path, fieldPath, activeRules);
     if (!child.success) return child;
     output = child.value;
   }
 
-  const targets: readonly AugmentationRule[] = node.kind === "object" ? matchingRules(fieldPath, context) : [];
+  const targets: readonly ActiveAugmentationRule[] = node.kind === "object" ? matchingRules(fieldPath, activeRules) : [];
   if (targets.length > 0 && typeof output === "object" && output !== null && !Array.isArray(output) && !(output instanceof JsonMap)) {
     const metadata: Record<string, unknown> | undefined = metadataFor(context, rawInput, fieldPath);
     if (!metadata) {
@@ -391,9 +455,8 @@ function normalizeAugmentationRules(configuration: AugmentationConfiguration): r
     const targetSet = new Set<string>();
     for (const target of targets) {
       if (typeof target !== "string" || target.length === 0 || target.trim() !== target) throw new TypeError("An augmentation target must be a nonempty path without surrounding whitespace.");
-      const path = target.startsWith(".") ? target.slice(1) : target;
-      const segments = path.split(".");
-      if (segments.length === 0 || segments.some((segment) => segment.length === 0 || segment.trim().length === 0)) throw new TypeError("An augmentation target contains an empty path segment.");
+      const path = augmentationPathSegments(target);
+      if ((target !== "." && path.segments.length === 0) || path.segments.some((segment) => segment.length === 0 || segment.trim().length === 0)) throw new TypeError("An augmentation target contains an empty path segment.");
       if (targetSet.has(target)) throw new TypeError("An augmentation target cannot be repeated within one rule.");
       targetSet.add(target);
     }
@@ -409,11 +472,7 @@ function normalizeAugmentationRules(configuration: AugmentationConfiguration): r
 }
 
 function targetMatches(fieldPath: readonly string[], target: string): boolean {
-  const anchored: boolean = target.startsWith(".");
-  const segments: readonly string[] = (anchored ? target.slice(1) : target).split(".");
-  if (fieldPath.length < segments.length || (anchored && fieldPath.length !== segments.length)) return false;
-  const offset: number = fieldPath.length - segments.length;
-  return segments.every((segment: string, index: number) => fieldPath[offset + index] === segment);
+  return pathMatches(fieldPath, augmentationPathSegments(target));
 }
 
 function terminalHasOnlyObjects(schema: VvEntryT, seen: Set<object> = new Set<object>()): boolean {
@@ -431,12 +490,12 @@ function terminalHasOnlyObjects(schema: VvEntryT, seen: Set<object> = new Set<ob
 }
 
 function augmentationState(fieldPath: readonly string[], rules: readonly AugmentationRule[]): string {
-  const maxRelative: number = Math.max(0, ...rules.flatMap((rule) => rule.targets.filter((target) => !target.startsWith(".")).map((target) => target.split(".").length)));
+  const targets: readonly AugmentationPath[] = rules.flatMap((rule) => rule.targets.map(augmentationPathSegments));
+  const maxRelative: number = Math.max(0, ...targets.filter((target) => !target.absolute).map((target) => target.segments.length));
   const relativeTail: string = (maxRelative === 0 ? [] : fieldPath.slice(-maxRelative)).join("\u0000");
-  const absoluteState: string = rules.flatMap((rule) => rule.targets.filter((target) => target.startsWith(".")).map((target) => {
-    const segments = target.slice(1).split(".");
-    return fieldPath.length <= segments.length && fieldPath.every((segment, index) => segment === segments[index]) ? fieldPath.join("\u0000") : "!";
-  })).join("\u0001");
+  const absoluteState: string = targets.filter((target) => target.absolute).map((target) => {
+    return fieldPath.length <= target.segments.length && fieldPath.every((segment, index) => segment === target.segments[index]) ? fieldPath.join("\u0000") : "!";
+  }).join("\u0001");
   return `${relativeTail}\u0002${absoluteState}`;
 }
 
@@ -535,7 +594,7 @@ function objectShape(shape: Record<string, VvEntryT>): Record<string, z.ZodType>
 }
 
 // UNTRUST-ALLOW-RECORD: This object-shaped type is required by Zod and JSON input/output contracts; replacing it with Map would change the public representation and serialization behavior. Dynamic keys are validated before access.
-function object<const S extends Record<string, VvEntryT>>(shape: S): VvObjectSchema<{ readonly [K in keyof S]: OutputOfT<S[K]> }, { [K in keyof S]: InputOfT<S[K]> }, S> {
+function object<const S extends Record<string, VvEntryT>>(shape: S): VvObjectSchema<MetadataOutput<S>, MetadataInput<S>, S> {
 // UNTRUST-ALLOW-RECORD: This object-shaped type is required by Zod and JSON input/output contracts; replacing it with Map would change the public representation and serialization behavior. Dynamic keys are validated before access.
   const schemaShape: S = Object.freeze({ ...shape });
   const zodShape: Record<string, z.ZodType> = objectShape(schemaShape);
@@ -553,7 +612,7 @@ function object<const S extends Record<string, VvEntryT>>(shape: S): VvObjectSch
       return object({ ...schemaShape, ...addedShape });
     },
   };
-  return wrap(trackedSchema, objectApi, runtimeInfo) as unknown as VvObjectSchema<{ readonly [K in keyof S]: OutputOfT<S[K]> }, { [K in keyof S]: InputOfT<S[K]> }, S>;
+  return wrap(trackedSchema, objectApi, runtimeInfo) as unknown as VvObjectSchema<MetadataOutput<S>, MetadataInput<S>, S>;
 }
 
 function union<const S extends readonly VvEntryT[]>(schemas: S): VvSchema<OutputOfT<S[number]>, InputOfT<S[number]>, readonly ["union", S]> {

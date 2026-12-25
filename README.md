@@ -134,7 +134,7 @@ Parsed objects and arrays are detached from caller-owned input and protected fro
 
 ## Augmenting schemas
 
-`vv.augment()` adds validated metadata fields to object nodes selected by field paths. A relative path starts at each reachable object; a path beginning with `.` starts at the root. Arrays, maps, unions, and optional/nullable wrappers do not add path segments.
+`vv.augment()` adds validated metadata fields to object nodes selected by field paths. A relative path starts at each reachable object; a path beginning with `.` starts at the root. The exact path `"."` selects the root object. Arrays, maps, unions, and optional/nullable wrappers do not add path segments.
 
 ```ts
 const Domain = vv.object({ member: vv.object({ name: CodingIdentifier }) });
@@ -147,7 +147,37 @@ const snapshot = StoredDomain.parse({ member: { name: "CustomerName", origin: "s
 const stored: VVInfer<typeof StoredDomain> = snapshot;
 ```
 
+Use `"."` when the metadata belongs to the root object itself:
+
+```ts
+const StoredDomain = vv.augment(Domain, {
+  targets: ["."],
+  fields: { nonCryptoGuid: vv.val(Uuid).optional() },
+});
+```
+
 Targets may be traversed through nested objects, arrays, maps, unions, optional and nullable wrappers, and recursive lazy schemas. Multiple rules can add different fields in one call. Unknown or duplicate targets, field collisions, unsupported roots, and defaults enclosing a target are rejected. Defaults outside targeted subtrees and defaults in metadata retain their normal behavior. Metadata schemas are validated but are not recursively augmented.
+
+### Additional example: augmenting class details
+
+The following works, but it is a poor pattern: the relative paths can match deeper nodes with the same field names, and identical augmentation fields are repeated across several rules.
+
+```ts
+const vv_StoredClassSnapshot = vv.augment(vv_ClassDetails, [
+  { targets: ["methods"], fields: { origin: vv_Origin, changedAt: vv_IsoDateTimeOrUnknown } },
+  { targets: ["methods.overloads"], fields: { origin: vv_Origin, changedAt: vv_IsoDateTimeOrUnknown } },
+  { targets: ["relations"], fields: { origin: vv_Origin, changedAt: vv_IsoDateTimeOrUnknown } },
+]);
+```
+
+Prefer absolute paths when possible, and combine augmentations that add the same fields into as few rules as possible:
+
+```ts
+const vv_StoredClassSnapshot = vv.augment(vv_ClassDetails, {
+  targets: [".methods", ".methods.overloads", ".relations"],
+  fields: { origin: vv_Origin, changedAt: vv_IsoDateTimeOrUnknown },
+});
+```
 
 The original schema remains usable. Augmentation first validates the original representation, including its refinements, duplicate checks, and union order, then validates metadata for the selected branch. Metadata does not satisfy a failing original rule. A metadata failure does not cause the parser to switch to a later union branch.
 

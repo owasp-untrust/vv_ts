@@ -164,7 +164,7 @@ describe("path-based augmentation", () => {
 
   it("J19 rejects empty and malformed path segments", () => {
     const Domain = vv.object({ methods: vv.array(Member, { min: 0, max: 2 }, UNIQUE) });
-    for (const target of ["", ".", "..methods", "methods.", "methods..overloads", "methods. "]) {
+    for (const target of ["", "..methods", "methods.", "methods..overloads", "methods. "]) {
       expect(() => vv.augment(Domain, { targets: [target], fields: { origin: Origin } })).toThrow();
     }
   });

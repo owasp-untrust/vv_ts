@@ -327,7 +327,7 @@ export function isCompatibleOutput(value: unknown, target: RuntimeSchemaInfo): b
 
 function augmentationMatchesPath(path: readonly string[], target: string): boolean {
   const absolute: boolean = target.startsWith(".");
-  const parts: readonly string[] = (absolute ? target.slice(1) : target).split(".");
+  const parts: readonly string[] = target === "." ? [] : (absolute ? target.slice(1) : target).split(".");
   if (path.length < parts.length || (absolute && path.length !== parts.length)) return false;
   const offset: number = path.length - parts.length;
   return parts.every((part: string, index: number) => path[offset + index] === part);
